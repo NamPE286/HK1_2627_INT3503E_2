@@ -1,0 +1,362 @@
+<!doctype html>
+<html lang="vi">
+<head>
+    <meta charset="utf-8" />
+    <title>Báo cáo Tiến độ Tuần 13 — Triển khai API Cốt lõi</title>
+    <style>
+        @page {
+            size: A4;
+            margin: 10mm 12mm 10mm 12mm;
+        }
+        * {
+            box-sizing: border-box;
+        }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+            color: #1e293b;
+            font-size: 8.2pt;
+            line-height: 1.34;
+            margin: 0;
+            padding: 0;
+        }
+        .header {
+            border-bottom: 2px solid #1d4ed8;
+            padding-bottom: 5px;
+            margin-bottom: 7px;
+            display: flex;
+            justify-content: space-between;
+            align-items: flex-end;
+        }
+        .header-title h1 {
+            margin: 0;
+            font-size: 13.8pt;
+            color: #0f172a;
+            letter-spacing: -0.2px;
+        }
+        .header-title p {
+            margin: 1.5px 0 0 0;
+            font-size: 8.1pt;
+            color: #475569;
+        }
+        .header-meta {
+            text-align: right;
+            font-size: 7.7pt;
+            color: #334155;
+            white-space: nowrap;
+        }
+        .badge {
+            display: inline-block;
+            background: #dbeafe;
+            color: #1e40af;
+            font-weight: 700;
+            font-size: 7.2pt;
+            padding: 1.5px 6px;
+            border-radius: 999px;
+            margin-bottom: 2px;
+        }
+        .badge-ok {
+            background: #dcfce7;
+            color: #166534;
+        }
+        .info-grid {
+            display: grid;
+            grid-template-columns: 1.15fr 0.85fr;
+            gap: 4px 12px;
+            background: #f8fafc;
+            border: 1px solid #e2e8f0;
+            border-radius: 5px;
+            padding: 5px 9px;
+            margin-bottom: 7px;
+            font-size: 7.8pt;
+        }
+        .info-grid strong {
+            color: #0f172a;
+        }
+        h2 {
+            font-size: 9.6pt;
+            color: #1d4ed8;
+            margin: 7px 0 4px 0;
+            padding-bottom: 2px;
+            border-bottom: 1px solid #cbd5e1;
+        }
+        p {
+            margin: 0 0 4px 0;
+        }
+        ul {
+            margin: 2px 0 4px 0;
+            padding-left: 14px;
+        }
+        li {
+            margin-bottom: 2px;
+        }
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            margin: 4px 0 6px 0;
+            font-size: 7.45pt;
+        }
+        th, td {
+            border: 1px solid #cbd5e1;
+            padding: 3.5px 5.5px;
+            text-align: left;
+            vertical-align: top;
+        }
+        th {
+            background: #eff6ff;
+            color: #1e3a8a;
+            font-weight: 600;
+        }
+        code {
+            font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+            font-size: 7.25pt;
+            background: #f1f5f9;
+            padding: 0.5px 3px;
+            border-radius: 3px;
+            color: #0f172a;
+        }
+        .kpi-row {
+            display: grid;
+            grid-template-columns: repeat(4, 1fr);
+            gap: 7px;
+            margin: 4px 0 6px 0;
+        }
+        .kpi {
+            border: 1px solid #cbd5e1;
+            border-radius: 5px;
+            padding: 5px 6px;
+            background: #ffffff;
+            text-align: center;
+        }
+        .kpi .val {
+            font-size: 11.2pt;
+            font-weight: 700;
+            color: #166534;
+        }
+        .kpi .lbl {
+            font-size: 7.1pt;
+            color: #475569;
+            margin-top: 1px;
+        }
+        .page-break {
+            page-break-before: always;
+        }
+        .callout {
+            background: #f8fafc;
+            border-left: 3px solid #1d4ed8;
+            padding: 5px 8px;
+            margin: 5px 0 0 0;
+            font-size: 7.65pt;
+        }
+        .footer-note {
+            margin-top: 6px;
+            font-size: 7.3pt;
+            color: #64748b;
+            border-top: 1px dashed #cbd5e1;
+            padding-top: 4px;
+            display: flex;
+            justify-content: space-between;
+        }
+    </style>
+</head>
+<body>
+    <div class="header">
+        <div class="header-title">
+            <span class="badge">TUẦN 13 · IMPLEMENTATION REVIEW</span>
+            <h1>Báo cáo Tiến độ — Soạn Luật Studio (SOA Edition)</h1>
+            <p>Triển khai API Cốt lõi trên Cloudflare Workers &amp; 4 Cơ sở dữ liệu Cloudflare D1 Độc lập</p>
+        </div>
+        <div class="header-meta">
+            <div><strong>Ngày lập:</strong> 01/12/2026</div>
+            <div><strong>Phiên bản API:</strong> v3.1.0 (OpenAPI 3.1)</div>
+            <div><strong>Tiến độ MVP:</strong> ~80% (vượt mốc 60–70%)</div>
+        </div>
+    </div>
+
+    <div class="info-grid">
+        <div><strong>Live API (Cloudflare):</strong> <code>https://soan-luat-soa-backend.nampe.workers.dev</code></div>
+        <div><strong>Swagger UI &amp; Contract:</strong> <code>/docs</code> · <code>/openapi.yaml</code></div>
+        <div><strong>Repository:</strong> <code>github.com/NamPE286/HK1_2627_INT3503E_2</code></div>
+        <div><strong>Công nghệ:</strong> Bun, TypeScript, Elysia, Cloudflare Workers &amp; D1</div>
+    </div>
+
+    <h2>1. Tiếp thu góp ý từ Tuần 12 &amp; Điều chỉnh Contract-First</h2>
+    <p>Trước khi viết mã nguồn backend, nhóm đã hoàn tất đợt rà soát <strong>contract-first</strong> trong thư mục <code>docs/api/</code> gồm 11 hạng mục cải tiến (chi tiết tại <code>docs/api/CHANGELOG.md</code> và <code>docs/api/DESIGN-DECISIONS.md</code>), bảo toàn 100% 53 <code>operationId</code> cũ:</p>
+    <ul>
+        <li><strong>Bảo mật &amp; Định tuyến thống nhất:</strong> Đặt <code>BearerAuth</code> mặc định ở cấp gốc; chế độ bảo mật kép <code>[{}, {BearerAuth}]</code> cho các endpoint <code>GET</code> đọc kho luật công khai (có <code>X-Workspace-Id</code> bắt buộc <code>401</code>/<code>403</code>); bổ sung <code>GET /api/v1/analysis/audit-summary</code> và deprecate đường cũ kèm header <code>Deprecation</code>, <code>Sunset</code>, <code>Link</code>; gắn <code>x-owner-service</code> trên 54/54 operation.</li>
+        <li><strong>Tách hợp đồng &amp; Event-Driven:</strong> Tách <code>common.yaml</code> + 5 tệp <code>services/*/openapi.yaml</code> (kèm 2 API nội bộ <code>/internal/v1/*</code> đánh dấu <code>x-internal: true</code>) và bundle tự động ra <code>docs/api/openapi.yaml</code> bằng Redocly (loại bỏ hoàn toàn route nội bộ). Bổ sung <code>docs/api/asyncapi.yaml</code> (AsyncAPI 3.0) gồm 11 kênh sự kiện trên <strong>Cloudflare Queues</strong> + D1 Outbox/Inbox.</li>
+        <li><strong>Nhất quán hành vi &amp; Schema:</strong> Bổ sung Workspace Saga (<code>PROVISIONING|READY|DELETING|FAILED</code>, <code>DELETE</code> trả <code>202 Accepted</code>); bản sao tham chiếu cục bộ trong <code>knowledge-graph</code> trả <code>422 unknown-reference</code>; <code>AuditRunReport</code> theo cấu trúc v2; schema <code>&lt;Resource&gt;Sparse</code> cho sparse fieldsets (luôn giữ <code>id</code>); chuyển <code>refresh_token</code> sang body ở <code>/auth/refresh</code> &amp; <code>/auth/logout</code>; định kiểu <code>SanctionSemanticDiff</code>; gắn <code>X-Correlation-Id</code> và <code>429</code>/<code>500</code> toàn cục.</li>
+        <li><strong>Tác động kế hoạch &amp; phân công:</strong> Giữ nguyên mốc Tuần 13; 5 thành viên tách làm 5 nhánh độc lập theo đúng 4 miền dịch vụ + Gateway/QA để triển khai song song trên 4 D1 database tách biệt mà không xung đột schema.</li>
+    </ul>
+
+    <h2>2. Kiến trúc Triển khai Backend, Cloudflare D1 &amp; Xác thực/Phân quyền</h2>
+    <table>
+        <thead>
+            <tr>
+                <th style="width: 22%;">Dịch vụ (Module)</th>
+                <th style="width: 24%;">Cloudflare D1 Binding &amp; UUID</th>
+                <th style="width: 54%;">Chức năng đã triển khai &amp; Dữ liệu mẫu thực tế</th>
+            </tr>
+        </thead>
+        <tbody>
+            <tr>
+                <td><code>identity-workspace</code></td>
+                <td><code>IDENTITY_DB</code><br/><code>18bc83d6-...-a4867229c282</code></td>
+                <td>Đăng ký/đăng nhập <strong>PBKDF2-SHA256</strong> (100k vòng), <strong>JWT RS256</strong> (access 15 phút + refresh 7 ngày xoay vòng lưu SHA-256 hash), <code>/.well-known/jwks.json</code>, RBAC (<code>ADMIN</code>/<code>DRAFTER</code>/<code>VIEWER</code>), Workspace Saga (<code>201 PROVISIONING→READY</code>, <code>DELETE 202 DELETING</code>), <code>/admin/stats</code>.</td>
+            </tr>
+            <tr>
+                <td><code>drafting-catalog</code></td>
+                <td><code>DRAFTING_DB</code><br/><code>b3bda928-...-6a74c87c359f</code></td>
+                <td>CRUD <code>LegalDocument</code>, cây <code>Provision</code> 5 cấp, <code>revisions</code> bất biến, tiến hóa <strong>v1</strong> (deprecated) vs <strong>v2</strong> (<code>lifecycle</code> + <code>provision_tree</code>), <code>ETag</code>/<code>If-None-Match</code> (<code>304</code>), <code>If-Match</code> (<code>412</code>), phân trang kép (HMAC signed <code>cursor</code> &amp; <code>offset</code>), <code>sort</code>, <code>fields</code>, <code>Idempotency-Key</code> (<code>409</code>). Seed 5 văn bản giao thông (NĐ 100, 123, 168, TT 73, Dự thảo 01/2026).</td>
+            </tr>
+            <tr>
+                <td><code>knowledge-graph</code></td>
+                <td><code>GRAPH_DB</code><br/><code>bf68918b-...-4128e25453b3</code></td>
+                <td>Bản sao tham chiếu cục bộ (<code>local_document_refs</code>, <code>local_provision_refs</code>) chặn tham chiếu sai bằng <code>422 unknown-reference</code>; <code>PUT</code>/<code>DELETE</code> idempotent cho cạnh văn bản/điều khoản/chế tài; lược đồ 2 chế độ <code>/graph</code>; <code>TrafficViolation</code>, <code>RuleLineage</code> (Ô tô vs Xe máy), truy vấn <code>as-of</code> (2022 vs 2025) &amp; <code>SanctionSemanticDiff</code>.</td>
+            </tr>
+            <tr>
+                <td><code>legal-analysis</code></td>
+                <td><code>ANALYSIS_DB</code><br/><code>d7a7fa4a-...-02411389cb7a</code></td>
+                <td>Tái sử dụng lõi tất định <strong>16 quy tắc / 5 nhóm</strong> (<code>audit</code> v1/v2, lưu <code>AuditRunReport</code> tại <code>/audits</code>), <strong>Phân tích phạm vi tác động BFS 1–5 tầng</strong> (Dự thảo 01/2026 → NĐ 168/2024 → TT 73/2024), <code>GET /api/v1/analysis/audit-summary</code> + route cũ deprecated.</td>
+            </tr>
+        </tbody>
+    </table>
+
+    <div class="callout">
+        <strong>Lý do chọn JWT RS256 + JWKS &amp; An toàn bí mật:</strong> Gateway và các dịch vụ xác minh <code>access_token</code> phi trạng thái qua public key tại <code>/.well-known/jwks.json</code> mà không phải truy vấn <code>IDENTITY_DB</code> ở mọi request. Toàn bộ khóa bí mật (<code>JWT_PRIVATE_JWK</code>, <code>CURSOR_HMAC_SECRET</code>) được nạp trực tiếp lên Cloudflare qua <code>wrangler secret put</code>; tuyệt đối <strong>không có mật khẩu hay secret nào trong Git</strong> (chỉ commit <code>.dev.vars.example</code>). Mọi lỗi <code>4xx/5xx</code> trả chuẩn <strong>RFC 9457</strong> (<code>application/problem+json</code>) kèm <code>correlation_id</code>.
+    </div>
+
+    <div class="page-break"></div>
+
+    <h2>3. Kết quả Kiểm thử &amp; Bằng chứng Thực thi Trực tiếp</h2>
+    <div class="kpi-row">
+        <div class="kpi">
+            <div class="val">23 / 23</div>
+            <div class="lbl">Newman Live Requests (0 fail)</div>
+        </div>
+        <div class="kpi">
+            <div class="val">44 / 44</div>
+            <div class="lbl">Newman Assertions (avg 299ms)</div>
+        </div>
+        <div class="kpi">
+            <div class="val">75 / 75</div>
+            <div class="lbl">Bun Unit/E2E Expects (236ms)</div>
+        </div>
+        <div class="kpi">
+            <div class="val">0 Errors</div>
+            <div class="lbl">Spectral · Redocly · AsyncAPI</div>
+        </div>
+    </div>
+
+    <table>
+        <thead>
+            <tr>
+                <th style="width: 24%;">Hạng mục kiểm thử</th>
+                <th style="width: 48%;">Phạm vi &amp; Kịch bản đã xác minh</th>
+                <th style="width: 28%;">Tệp bằng chứng trong repo</th>
+            </tr>
+        </thead>
+        <tbody>
+            <tr>
+                <td><strong>Contract Governance</strong></td>
+                <td>Spectral (<code>--fail-severity=hint</code>) trên 6 tệp OpenAPI (0 error/warning/hint); Redocly lint (valid); AsyncAPI CLI validate trên <code>asyncapi.yaml</code> (valid).</td>
+                <td><code>tests/evidence/spectral-lint.txt</code><br/><code>docs/api/openapi.yaml</code></td>
+            </tr>
+            <tr>
+                <td><strong>Unit &amp; Multi-D1 E2E</strong></td>
+                <td><code>tsc --noEmit</code> (0 lỗi); <code>bun test</code> chạy trên 4 D1 in-memory riêng biệt: Auth/RBAC, Idempotency <code>409</code>, ETag <code>304</code>/<code>412</code>, Cursor <code>400</code>, Audit 16 luật, Impact BFS 2 tầng, <code>as-of</code>, Saga <code>202</code>.</td>
+                <td><code>backend/test/api.e2e.test.ts</code><br/><code>tests/evidence/bun-test.txt</code></td>
+            </tr>
+            <tr>
+                <td><strong>Postman / Newman Live trên Cloudflare</strong></td>
+                <td>Chạy trực tiếp trên <code>soan-luat-soa-backend.nampe.workers.dev</code> (4 D1 APAC): Happy path trọn luồng nghiệp vụ + 6 negative cases (<code>401</code>, <code>403</code>, <code>422</code> token, <code>400</code> cursor, <code>412</code> ETag, <code>422 unknown-reference</code>).</td>
+                <td><code>tests/postman/SoanLuat-SOA-Week13.postman_collection.json</code><br/><code>tests/evidence/newman-live-cloudflare.txt</code></td>
+            </tr>
+        </tbody>
+    </table>
+
+    <h2>4. Tiến độ, Phân công 5 Thành viên &amp; Lịch sử Git Linear</h2>
+    <p>Lịch sử Git của nhóm được giữ <strong>100% tuyến tính (linear fast-forward)</strong>, tách rõ 5 nhánh tương ứng với 5 thành viên để dễ đối chiếu đóng góp:</p>
+    <table>
+        <thead>
+            <tr>
+                <th style="width: 14%;">Thành viên</th>
+                <th style="width: 26%;">Nhánh Git (Linear)</th>
+                <th style="width: 46%;">Phạm vi phụ trách &amp; Kết quả hoàn thành</th>
+                <th style="width: 14%;">Trạng thái</th>
+            </tr>
+        </thead>
+        <tbody>
+            <tr>
+                <td><strong>TV 1</strong><br/>(Lead / Gateway)</td>
+                <td><code>feat/c1-srs-gateway-common</code></td>
+                <td>SRS v3.1 (Cloudflare D1), <code>common.yaml</code>, Redocly/Spectral tooling, Gateway Elysia (<code>app.ts</code>, <code>index.ts</code>), Swagger UI <code>/docs</code>, RFC 9457, <code>X-Correlation-Id</code>, triển khai Cloudflare Workers &amp; D1.</td>
+                <td><span class="badge badge-ok">Hoàn thành</span></td>
+            </tr>
+            <tr>
+                <td><strong>TV 2</strong><br/>(Identity)</td>
+                <td><code>feat/c2-identity-workspace-contract</code></td>
+                <td>Hợp đồng &amp; triển khai <code>identity-workspace</code> trên <code>IDENTITY_DB</code>: PBKDF2, JWT RS256 + JWKS, Refresh/Logout body, RBAC <code>401</code>/<code>403</code>/<code>422</code>, Workspace Saga (<code>201</code>/<code>202</code>).</td>
+                <td><span class="badge badge-ok">Hoàn thành</span></td>
+            </tr>
+            <tr>
+                <td><strong>TV 3</strong><br/>(Drafting)</td>
+                <td><code>feat/c3-drafting-catalog-contract</code></td>
+                <td>Hợp đồng &amp; triển khai <code>drafting-catalog</code> trên <code>DRAFTING_DB</code>: Documents v1/v2, cây Provision 5 cấp, Revisions, <code>ETag</code>/<code>If-Match</code>, HMAC signed cursor, seed 5 văn bản mẫu.</td>
+                <td><span class="badge badge-ok">Hoàn thành</span></td>
+            </tr>
+            <tr>
+                <td><strong>TV 4</strong><br/>(Graph)</td>
+                <td><code>feat/c4-knowledge-graph-contract</code></td>
+                <td>Hợp đồng &amp; triển khai <code>knowledge-graph</code> trên <code>GRAPH_DB</code>: Local Reference Replica (<code>422 unknown-reference</code>), <code>PUT</code>/<code>DELETE</code> idempotent, Dual-Mode Graph, <code>as-of</code> &amp; <code>SanctionSemanticDiff</code>.</td>
+                <td><span class="badge badge-ok">Hoàn thành</span></td>
+            </tr>
+            <tr>
+                <td><strong>TV 5</strong><br/>(Analysis &amp; QA)</td>
+                <td><code>feat/c5-analysis-asyncapi-bundle</code></td>
+                <td>Hợp đồng &amp; triển khai <code>legal-analysis</code> trên <code>ANALYSIS_DB</code> (16 quy tắc soát logic + BFS tác động 1–5 tầng + <code>AuditRunReport</code>), AsyncAPI 3.0 Cloudflare Queues, bộ test Bun + Newman + báo cáo.</td>
+                <td><span class="badge badge-ok">Hoàn thành</span></td>
+            </tr>
+        </tbody>
+    </table>
+
+    <h2>5. Việc chưa xong, Vấn đề cần hỗ trợ &amp; Kế hoạch Tuần 14</h2>
+    <table>
+        <thead>
+            <tr>
+                <th style="width: 34%;">Việc chưa xong (còn ~20% MVP)</th>
+                <th style="width: 33%;">Vấn đề cần hỗ trợ từ Giảng viên</th>
+                <th style="width: 33%;">Kế hoạch Tuần 14</th>
+            </tr>
+        </thead>
+        <tbody>
+            <tr>
+                <td>
+                    <ul>
+                        <li>Tách 1 Worker Gateway hiện tại thành 4 Worker độc lập nối qua Cloudflare Service Bindings &amp; Cloudflare Queues consumer thật.</li>
+                        <li>Đo tải bằng <strong>Locust</strong> (10 / 50 / 200 VUs) để lập báo cáo SLO chính thức.</li>
+                        <li>Nối giao diện SvelteKit (<code>/drafting</code>, <code>/audit</code>, <code>/graph</code>) vào API mới trên Cloudflare.</li>
+                    </ul>
+                </td>
+                <td>
+                    <ul>
+                        <li>Góp ý mô hình fan-out trên <strong>Cloudflare Queues</strong> (Outbox Dispatcher gửi tới từng queue dịch vụ so với dùng 1 broker tập trung).</li>
+                        <li>Tư vấn ngưỡng Rate Limiting (<code>429</code>) phù hợp khi chạy bài đo Locust Spike 200 VUs trên Cloudflare Workers Free Tier.</li>
+                    </ul>
+                </td>
+                <td>
+                    <ul>
+                        <li><strong>TV 1 &amp; TV 2:</strong> Cấu hình Rate Limiting tại Gateway &amp; Cloudflare Queues bindings thật (<code>wrangler.jsonc</code>).</li>
+                        <li><strong>TV 3 &amp; TV 4:</strong> Chuyển giao diện SvelteKit sang gọi <code>v2</code> API + xử lý <code>application/problem+json</code>.</li>
+                        <li><strong>TV 5:</strong> Chạy Locust (Baseline / Normal / Spike), xuất báo cáo SLO &amp; hoàn thiện kịch bản bảo vệ.</li>
+                    </ul>
+                </td>
+            </tr>
+        </tbody>
+    </table>
+
+    <div class="footer-note">
+        <span>Soạn Luật Studio — Báo cáo Tiến độ Tuần 13 (Implementation Review)</span>
+        <span>Live Demo: https://soan-luat-soa-backend.nampe.workers.dev/docs</span>
+    </div>
+</body>
+</html>

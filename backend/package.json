@@ -1,0 +1,24 @@
+{
+    "name": "soan-luat-soa-backend",
+    "version": "1.0.0",
+    "private": true,
+    "scripts": {
+        "sync:openapi": "bun run scripts/sync-openapi.ts",
+        "dev": "bun run sync:openapi && wrangler dev --port 8080",
+        "deploy": "bun run sync:openapi && wrangler deploy",
+        "test": "bun test",
+        "typecheck": "tsc --noEmit",
+        "d1:migrate:local": "wrangler d1 migrations apply IDENTITY_DB --local -y && wrangler d1 migrations apply DRAFTING_DB --local -y && wrangler d1 migrations apply GRAPH_DB --local -y && wrangler d1 migrations apply ANALYSIS_DB --local -y",
+        "d1:migrate:remote": "wrangler d1 migrations apply IDENTITY_DB --remote -y && wrangler d1 migrations apply DRAFTING_DB --remote -y && wrangler d1 migrations apply GRAPH_DB --remote -y && wrangler d1 migrations apply ANALYSIS_DB --remote -y"
+    },
+    "dependencies": {
+        "@elysiajs/cors": "^1.4.2",
+        "elysia": "^1.3.0"
+    },
+    "devDependencies": {
+        "@cloudflare/workers-types": "^4.20250408.0",
+        "bun-types": "latest",
+        "typescript": "^5.8.2",
+        "wrangler": "^4.10.0"
+    }
+}

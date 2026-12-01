@@ -1,0 +1,35 @@
+{
+    "$schema": "node_modules/wrangler/config-schema.json",
+    "name": "soan-luat-soa-backend",
+    "main": "src/index.ts",
+    "compatibility_date": "2025-04-01",
+    "compatibility_flags": [
+        "nodejs_compat"
+    ],
+    "d1_databases": [
+        {
+            "binding": "IDENTITY_DB",
+            "database_name": "soanluat-identity-db",
+            "database_id": "18bc83d6-26dc-4f8b-b6b3-a4867229c282",
+            "migrations_dir": "migrations/identity"
+        },
+        {
+            "binding": "DRAFTING_DB",
+            "database_name": "soanluat-drafting-db",
+            "database_id": "b3bda928-4652-4056-b0a6-6a74c87c359f",
+            "migrations_dir": "migrations/drafting"
+        },
+        {
+            "binding": "GRAPH_DB",
+            "database_name": "soanluat-graph-db",
+            "database_id": "bf68918b-490c-47b3-bd2a-4128e25453b3",
+            "migrations_dir": "migrations/graph"
+        },
+        {
+            "binding": "ANALYSIS_DB",
+            "database_name": "soanluat-analysis-db",
+            "database_id": "d7a7fa4a-9565-4ebd-ab20-02411389cb7a",
+            "migrations_dir": "migrations/analysis"
+        }
+    ]
+}

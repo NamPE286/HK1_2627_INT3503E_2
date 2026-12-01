@@ -1,0 +1,5 @@
+# Copy to .dev.vars for local Wrangler development. NEVER commit .dev.vars!
+JWT_PRIVATE_JWK=
+CURSOR_HMAC_SECRET=replace-with-32-char-random-secret-key
+DEMO_ADMIN_PASSWORD=replace-with-demo-admin-password
+DEMO_DRAFTER_PASSWORD=replace-with-demo-drafter-password

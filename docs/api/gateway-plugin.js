@@ -8,6 +8,10 @@ export default function gatewayPlugin() {
                         leave(root) {
                             root.servers = [
                                 {
+                                    url: "https://soan-luat-soa-backend.nampe.workers.dev",
+                                    description: "Cloudflare Workers Production API Gateway",
+                                },
+                                {
                                     url: "http://localhost:8080",
                                     description: "Local API Gateway",
                                 },

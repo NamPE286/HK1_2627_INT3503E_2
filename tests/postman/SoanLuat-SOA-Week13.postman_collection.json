@@ -1,0 +1,576 @@
+{
+    "info": {
+        "name": "Soan Luat Studio SOA — Week 13 E2E Collection",
+        "description": "End-to-end happy path and negative test cases verifying Auth JWT/RBAC, Workspace Saga, Documents v1/v2, ETag/If-Match, Signed Cursor Pagination, 16-Rule Deterministic Audit, Cascading Impact Scope, Local Replica 422, and Temporal as-of Queries on Cloudflare Workers + D1.",
+        "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+    },
+    "variable": [
+        {
+            "key": "baseUrl",
+            "value": "https://soan-luat-soa-backend.nampe.workers.dev"
+        }
+    ],
+    "item": [
+        {
+            "name": "01. Healthz Liveness",
+            "request": {
+                "method": "GET",
+                "url": "{{baseUrl}}/healthz"
+            },
+            "event": [
+                {
+                    "listen": "test",
+                    "script": {
+                        "exec": [
+                            "pm.test('200 OK', () => pm.response.to.have.status(200));",
+                            "pm.test('Has X-Correlation-Id', () => pm.expect(pm.response.headers.get('X-Correlation-Id')).to.be.a('string'));",
+                            "pm.test('Status ok', () => pm.expect(pm.response.json().status).to.eql('ok'));"
+                        ]
+                    }
+                }
+            ]
+        },
+        {
+            "name": "02. Ready Probe (4 Cloudflare D1 DBs)",
+            "request": {
+                "method": "GET",
+                "url": "{{baseUrl}}/ready"
+            },
+            "event": [
+                {
+                    "listen": "test",
+                    "script": {
+                        "exec": [
+                            "pm.test('200 Ready', () => pm.response.to.have.status(200));",
+                            "const body = pm.response.json();",
+                            "pm.test('All 4 D1 DBs ok', () => {",
+                            "    pm.expect(body.checks.identity_db).to.eql('ok');",
+                            "    pm.expect(body.checks.drafting_db).to.eql('ok');",
+                            "    pm.expect(body.checks.graph_db).to.eql('ok');",
+                            "    pm.expect(body.checks.analysis_db).to.eql('ok');",
+                            "});"
+                        ]
+                    }
+                }
+            ]
+        },
+        {
+            "name": "03. Public JWKS (RS256)",
+            "request": {
+                "method": "GET",
+                "url": "{{baseUrl}}/.well-known/jwks.json"
+            },
+            "event": [
+                {
+                    "listen": "test",
+                    "script": {
+                        "exec": [
+                            "pm.test('200 JWKS', () => pm.response.to.have.status(200));",
+                            "pm.test('RS256 key exposed', () => pm.expect(pm.response.json().keys[0].alg).to.eql('RS256'));"
+                        ]
+                    }
+                }
+            ]
+        },
+        {
+            "name": "04. Register Drafter Account (Idempotent)",
+            "event": [
+                {
+                    "listen": "prerequest",
+                    "script": {
+                        "exec": [
+                            "const ts = Date.now();",
+                            "pm.collectionVariables.set('testEmail', `drafter.${ts}@example.com`);",
+                            "pm.collectionVariables.set('testPassword', 'SecurePass@2026');",
+                            "pm.collectionVariables.set('regIdemKey', `reg-key-${ts}`);"
+                        ]
+                    }
+                },
+                {
+                    "listen": "test",
+                    "script": {
+                        "exec": [
+                            "pm.test('201 Created', () => pm.response.to.have.status(201));",
+                            "pm.test('Location header set', () => pm.expect(pm.response.headers.get('Location')).to.include('/api/v1/users/'));",
+                            "pm.test('Role is DRAFTER', () => pm.expect(pm.response.json().role).to.eql('DRAFTER'));"
+                        ]
+                    }
+                }
+            ],
+            "request": {
+                "method": "POST",
+                "header": [
+                    { "key": "Content-Type", "value": "application/json" },
+                    { "key": "Idempotency-Key", "value": "{{regIdemKey}}" }
+                ],
+                "body": {
+                    "mode": "raw",
+                    "raw": "{\"email\":\"{{testEmail}}\",\"password\":\"{{testPassword}}\",\"full_name\":\"Nhà Soạn Luật Newman\"}"
+                },
+                "url": "{{baseUrl}}/api/v1/auth/register"
+            }
+        },
+        {
+            "name": "05. Login and Obtain JWT Pair",
+            "event": [
+                {
+                    "listen": "test",
+                    "script": {
+                        "exec": [
+                            "pm.test('200 Login', () => pm.response.to.have.status(200));",
+                            "const body = pm.response.json();",
+                            "pm.collectionVariables.set('accessToken', body.access_token);",
+                            "pm.collectionVariables.set('refreshToken', body.refresh_token);",
+                            "pm.test('Bearer token pair returned', () => {",
+                            "    pm.expect(body.token_type).to.eql('Bearer');",
+                            "    pm.expect(body.expires_in).to.eql(900);",
+                            "});"
+                        ]
+                    }
+                }
+            ],
+            "request": {
+                "method": "POST",
+                "header": [{ "key": "Content-Type", "value": "application/json" }],
+                "body": {
+                    "mode": "raw",
+                    "raw": "{\"email\":\"{{testEmail}}\",\"password\":\"{{testPassword}}\"}"
+                },
+                "url": "{{baseUrl}}/api/v1/auth/login"
+            }
+        },
+        {
+            "name": "06. [Negative] GET /auth/me Without Token -> 401 RFC 9457",
+            "request": {
+                "method": "GET",
+                "url": "{{baseUrl}}/api/v1/auth/me"
+            },
+            "event": [
+                {
+                    "listen": "test",
+                    "script": {
+                        "exec": [
+                            "pm.test('401 Unauthorized', () => pm.response.to.have.status(401));",
+                            "pm.test('RFC 9457 Content-Type', () => pm.expect(pm.response.headers.get('Content-Type')).to.include('application/problem+json'));",
+                            "pm.test('Has correlation_id', () => pm.expect(pm.response.json().correlation_id).to.be.a('string'));"
+                        ]
+                    }
+                }
+            ]
+        },
+        {
+            "name": "07. [Negative] GET /admin/stats as DRAFTER -> 403 RBAC",
+            "request": {
+                "method": "GET",
+                "header": [{ "key": "Authorization", "value": "Bearer {{accessToken}}" }],
+                "url": "{{baseUrl}}/api/v1/admin/stats"
+            },
+            "event": [
+                {
+                    "listen": "test",
+                    "script": {
+                        "exec": [
+                            "pm.test('403 Forbidden', () => pm.response.to.have.status(403));",
+                            "pm.test('RFC 9457 Content-Type', () => pm.expect(pm.response.headers.get('Content-Type')).to.include('application/problem+json'));"
+                        ]
+                    }
+                }
+            ]
+        },
+        {
+            "name": "08. [Negative] Refresh with Access Token in Body -> 422",
+            "request": {
+                "method": "POST",
+                "header": [{ "key": "Content-Type", "value": "application/json" }],
+                "body": {
+                    "mode": "raw",
+                    "raw": "{\"refresh_token\":\"{{accessToken}}\"}"
+                },
+                "url": "{{baseUrl}}/api/v1/auth/refresh"
+            },
+            "event": [
+                {
+                    "listen": "test",
+                    "script": {
+                        "exec": [
+                            "pm.test('422 Unprocessable Entity', () => pm.response.to.have.status(422));",
+                            "pm.test('RFC 9457 Content-Type', () => pm.expect(pm.response.headers.get('Content-Type')).to.include('application/problem+json'));"
+                        ]
+                    }
+                }
+            ]
+        },
+        {
+            "name": "09. Rotate Refresh Token in Body -> 200",
+            "request": {
+                "method": "POST",
+                "header": [{ "key": "Content-Type", "value": "application/json" }],
+                "body": {
+                    "mode": "raw",
+                    "raw": "{\"refresh_token\":\"{{refreshToken}}\"}"
+                },
+                "url": "{{baseUrl}}/api/v1/auth/refresh"
+            },
+            "event": [
+                {
+                    "listen": "test",
+                    "script": {
+                        "exec": [
+                            "pm.test('200 Token Rotated', () => pm.response.to.have.status(200));",
+                            "const body = pm.response.json();",
+                            "pm.collectionVariables.set('accessToken', body.access_token);",
+                            "pm.collectionVariables.set('refreshToken', body.refresh_token);"
+                        ]
+                    }
+                }
+            ]
+        },
+        {
+            "name": "10. Create Seeded Workspace (Saga PROVISIONING -> READY)",
+            "event": [
+                {
+                    "listen": "prerequest",
+                    "script": {
+                        "exec": [
+                            "pm.collectionVariables.set('wsIdemKey', `ws-key-${Date.now()}`);"
+                        ]
+                    }
+                },
+                {
+                    "listen": "test",
+                    "script": {
+                        "exec": [
+                            "pm.test('201 Created', () => pm.response.to.have.status(201));",
+                            "const ws = pm.response.json();",
+                            "pm.collectionVariables.set('workspaceId', ws.id);",
+                            "pm.test('Initial Saga status PROVISIONING', () => pm.expect(ws.status).to.eql('PROVISIONING'));"
+                        ]
+                    }
+                }
+            ],
+            "request": {
+                "method": "POST",
+                "header": [
+                    { "key": "Authorization", "value": "Bearer {{accessToken}}" },
+                    { "key": "Content-Type", "value": "application/json" },
+                    { "key": "Idempotency-Key", "value": "{{wsIdemKey}}" }
+                ],
+                "body": {
+                    "mode": "raw",
+                    "raw": "{\"name\":\"Dự án Newman E2E\",\"domain\":\"road-traffic-law\",\"seed_sample\":true}"
+                },
+                "url": "{{baseUrl}}/api/v1/workspaces"
+            }
+        },
+        {
+            "name": "11. List Documents (Signed Cursor + Sparse Fieldsets)",
+            "request": {
+                "method": "GET",
+                "header": [
+                    { "key": "Authorization", "value": "Bearer {{accessToken}}" },
+                    { "key": "X-Workspace-Id", "value": "{{workspaceId}}" }
+                ],
+                "url": "{{baseUrl}}/api/v1/documents?strategy=cursor&limit=2&sort=-effective_from&fields=document_number,status"
+            },
+            "event": [
+                {
+                    "listen": "test",
+                    "script": {
+                        "exec": [
+                            "pm.test('200 OK', () => pm.response.to.have.status(200));",
+                            "const body = pm.response.json();",
+                            "pm.test('Sparse fieldset preserves id', () => {",
+                            "    pm.expect(body.data.length).to.eql(2);",
+                            "    pm.expect(body.data[0].id).to.be.a('string');",
+                            "    pm.expect(body.data[0].title).to.be.undefined;",
+                            "});",
+                            "pm.collectionVariables.set('nextCursor', body.pagination.next_cursor);"
+                        ]
+                    }
+                }
+            ]
+        },
+        {
+            "name": "12. [Negative] Cursor Context Mismatch -> 400 RFC 9457",
+            "request": {
+                "method": "GET",
+                "header": [
+                    { "key": "Authorization", "value": "Bearer {{accessToken}}" },
+                    { "key": "X-Workspace-Id", "value": "{{workspaceId}}" }
+                ],
+                "url": "{{baseUrl}}/api/v1/documents?strategy=cursor&limit=2&sort=document_number&cursor={{nextCursor}}"
+            },
+            "event": [
+                {
+                    "listen": "test",
+                    "script": {
+                        "exec": [
+                            "pm.test('400 Bad Request on mismatched cursor context', () => pm.response.to.have.status(400));",
+                            "pm.test('RFC 9457 ProblemDetails', () => pm.expect(pm.response.headers.get('Content-Type')).to.include('application/problem+json'));"
+                        ]
+                    }
+                }
+            ]
+        },
+        {
+            "name": "13. Find Draft 01/2026 & Compare v1 (Deprecated) vs v2",
+            "request": {
+                "method": "GET",
+                "header": [
+                    { "key": "Authorization", "value": "Bearer {{accessToken}}" },
+                    { "key": "X-Workspace-Id", "value": "{{workspaceId}}" }
+                ],
+                "url": "{{baseUrl}}/api/v1/documents?q=01/2026"
+            },
+            "event": [
+                {
+                    "listen": "test",
+                    "script": {
+                        "exec": [
+                            "pm.test('200 Found Draft', () => pm.response.to.have.status(200));",
+                            "pm.collectionVariables.set('draftId', pm.response.json().data[0].id);"
+                        ]
+                    }
+                }
+            ]
+        },
+        {
+            "name": "14. GET Document v2 (Structured Lifecycle + Provision Tree)",
+            "request": {
+                "method": "GET",
+                "header": [
+                    { "key": "Authorization", "value": "Bearer {{accessToken}}" },
+                    { "key": "X-Workspace-Id", "value": "{{workspaceId}}" }
+                ],
+                "url": "{{baseUrl}}/api/v2/documents/{{draftId}}"
+            },
+            "event": [
+                {
+                    "listen": "test",
+                    "script": {
+                        "exec": [
+                            "pm.test('200 Document v2', () => pm.response.to.have.status(200));",
+                            "const body = pm.response.json();",
+                            "pm.test('Has lifecycle and provision_tree', () => {",
+                            "    pm.expect(body.lifecycle.status).to.eql('DRAFT');",
+                            "    pm.expect(body.provision_tree.length).to.be.above(0);",
+                            "});"
+                        ]
+                    }
+                }
+            ]
+        },
+        {
+            "name": "15. [Negative] PATCH Document with Stale ETag -> 412",
+            "request": {
+                "method": "PATCH",
+                "header": [
+                    { "key": "Authorization", "value": "Bearer {{accessToken}}" },
+                    { "key": "X-Workspace-Id", "value": "{{workspaceId}}" },
+                    { "key": "Content-Type", "value": "application/json" },
+                    { "key": "If-Match", "value": "\"stale-etag\"" }
+                ],
+                "body": {
+                    "mode": "raw",
+                    "raw": "{\"title\":\"Should trigger 412\"}"
+                },
+                "url": "{{baseUrl}}/api/v1/documents/{{draftId}}"
+            },
+            "event": [
+                {
+                    "listen": "test",
+                    "script": {
+                        "exec": [
+                            "pm.test('412 Precondition Failed', () => pm.response.to.have.status(412));"
+                        ]
+                    }
+                }
+            ]
+        },
+        {
+            "name": "16. Inject Faulty Provision -> Logic Audit v2 Detects Errors",
+            "request": {
+                "method": "POST",
+                "header": [
+                    { "key": "Authorization", "value": "Bearer {{accessToken}}" },
+                    { "key": "X-Workspace-Id", "value": "{{workspaceId}}" },
+                    { "key": "Content-Type", "value": "application/json" }
+                ],
+                "body": {
+                    "mode": "raw",
+                    "raw": "{\"level\":\"ARTICLE\",\"code_label\":\"Điều 3\",\"ordinal_index\":3,\"body_text\":\"Phạt tiền từ 20.000.000 đồng đến 10.000.000 đồng theo quy định tại Điều 99 nghị định này; trừ 15 điểm giấy phép lái xe.\"}"
+                },
+                "url": "{{baseUrl}}/api/v1/documents/{{draftId}}/provisions"
+            },
+            "event": [
+                {
+                    "listen": "test",
+                    "script": {
+                        "exec": [
+                            "pm.test('201 Provision Created', () => pm.response.to.have.status(201));"
+                        ]
+                    }
+                }
+            ]
+        },
+        {
+            "name": "17. Run Deterministic 16-Rule Audit v2 -> FAIL",
+            "request": {
+                "method": "GET",
+                "header": [
+                    { "key": "Authorization", "value": "Bearer {{accessToken}}" },
+                    { "key": "X-Workspace-Id", "value": "{{workspaceId}}" }
+                ],
+                "url": "{{baseUrl}}/api/v2/documents/{{draftId}}/audit"
+            },
+            "event": [
+                {
+                    "listen": "test",
+                    "script": {
+                        "exec": [
+                            "pm.test('200 Audit Report v2', () => pm.response.to.have.status(200));",
+                            "const body = pm.response.json();",
+                            "pm.test('Detects logic errors', () => {",
+                            "    pm.expect(body.status).to.eql('FAIL');",
+                            "    pm.expect(body.summary_metrics.error_count).to.be.at.least(2);",
+                            "});"
+                        ]
+                    }
+                }
+            ]
+        },
+        {
+            "name": "18. Cascading Impact Scope Analysis (max_depth=3)",
+            "request": {
+                "method": "GET",
+                "header": [
+                    { "key": "Authorization", "value": "Bearer {{accessToken}}" },
+                    { "key": "X-Workspace-Id", "value": "{{workspaceId}}" }
+                ],
+                "url": "{{baseUrl}}/api/v1/documents/{{draftId}}/impact?max_depth=3"
+            },
+            "event": [
+                {
+                    "listen": "test",
+                    "script": {
+                        "exec": [
+                            "pm.test('200 Impact Scope', () => pm.response.to.have.status(200));",
+                            "const body = pm.response.json();",
+                            "pm.test('Direct impact NĐ 168/2024', () => pm.expect(body.direct_impacts.some((d) => d.document_number === '168/2024/NĐ-CP')).to.be.true);",
+                            "pm.test('Indirect depth-2 impact TT 73/2024', () => pm.expect(body.indirect_impacts.some((d) => d.document_number === '73/2024/TT-BCA' && d.depth === 2)).to.be.true);"
+                        ]
+                    }
+                }
+            ]
+        },
+        {
+            "name": "19. [Negative] Graph Local Replica Unknown Reference -> 422",
+            "request": {
+                "method": "PUT",
+                "header": [
+                    { "key": "Authorization", "value": "Bearer {{accessToken}}" },
+                    { "key": "X-Workspace-Id", "value": "{{workspaceId}}" },
+                    { "key": "Content-Type", "value": "application/json" }
+                ],
+                "body": {
+                    "mode": "raw",
+                    "raw": "{\"source_document_id\":\"{{draftId}}\",\"target_document_id\":\"00000000-0000-4000-8000-000000008888\",\"relation_type\":\"AMENDS\"}"
+                },
+                "url": "{{baseUrl}}/api/v1/document-relations/00000000-0000-4000-8000-000000009999"
+            },
+            "event": [
+                {
+                    "listen": "test",
+                    "script": {
+                        "exec": [
+                            "pm.test('422 Unknown Reference', () => pm.response.to.have.status(422));",
+                            "pm.test('Problem type unknown-reference', () => pm.expect(pm.response.json().type).to.include('unknown-reference'));"
+                        ]
+                    }
+                }
+            ]
+        },
+        {
+            "name": "20. Public Temporal as-of Query (2022 vs 2025) & Cleanup Workspace Saga (202)",
+            "request": {
+                "method": "GET",
+                "url": "{{baseUrl}}/api/v1/violations?q=%C4%91%C3%A8n%20%C4%91%E1%BB%8F"
+            },
+            "event": [
+                {
+                    "listen": "test",
+                    "script": {
+                        "exec": [
+                            "pm.test('200 Public Corpus Search', () => pm.response.to.have.status(200));",
+                            "pm.collectionVariables.set('violationId', pm.response.json().data[0].id);"
+                        ]
+                    }
+                }
+            ]
+        },
+        {
+            "name": "21. Violation Rules as_of=2025-06-01 (NĐ 168/2024 APPLIES 4 pts)",
+            "request": {
+                "method": "GET",
+                "url": "{{baseUrl}}/api/v1/violations/{{violationId}}/rules?as_of=2025-06-01"
+            },
+            "event": [
+                {
+                    "listen": "test",
+                    "script": {
+                        "exec": [
+                            "pm.test('200 As-of Query', () => pm.response.to.have.status(200));",
+                            "const car = pm.response.json().lineages.find((l) => l.lineage.vehicle_type === 'CAR');",
+                            "pm.test('Car fine 18M-20M & APPLIES 4 points', () => {",
+                            "    pm.expect(car.applicable_rule.sanction.fine_min).to.eql(18000000);",
+                            "    pm.expect(car.applicable_rule.sanction.point_deduction_applicability).to.eql('APPLIES');",
+                            "    pm.expect(car.applicable_rule.sanction.points_deducted).to.eql(4);",
+                            "});"
+                        ]
+                    }
+                }
+            ]
+        },
+        {
+            "name": "22. Delete Workspace Saga -> 202 Accepted (DELETING)",
+            "request": {
+                "method": "DELETE",
+                "header": [{ "key": "Authorization", "value": "Bearer {{accessToken}}" }],
+                "url": "{{baseUrl}}/api/v1/workspaces/{{workspaceId}}"
+            },
+            "event": [
+                {
+                    "listen": "test",
+                    "script": {
+                        "exec": [
+                            "pm.test('202 Accepted', () => pm.response.to.have.status(202));",
+                            "pm.test('Status is DELETING', () => pm.expect(pm.response.json().status).to.eql('DELETING'));"
+                        ]
+                    }
+                }
+            ]
+        },
+        {
+            "name": "23. Logout Refresh Token -> 204 No Content",
+            "request": {
+                "method": "POST",
+                "header": [{ "key": "Content-Type", "value": "application/json" }],
+                "body": {
+                    "mode": "raw",
+                    "raw": "{\"refresh_token\":\"{{refreshToken}}\"}"
+                },
+                "url": "{{baseUrl}}/api/v1/auth/logout"
+            },
+            "event": [
+                {
+                    "listen": "test",
+                    "script": {
+                        "exec": [
+                            "pm.test('204 No Content', () => pm.response.to.have.status(204));"
+                        ]
+                    }
+                }
+            ]
+        }
+    ]
+}

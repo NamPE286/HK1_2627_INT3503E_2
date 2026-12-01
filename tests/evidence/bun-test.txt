@@ -1,0 +1,51 @@
+bun test v1.3.13 (bf2e2cec)
+
+test/api.e2e.test.ts:
+{"timestamp":"2026-12-01T09:51:22.396Z","level":"info","service":"soan-luat-soa-gateway","correlation_id":"req_d8e0b071d1ae4e14","method":"GET","path":"/healthz","status":200,"duration_ms":4}
+{"timestamp":"2026-12-01T09:51:22.401Z","level":"info","service":"soan-luat-soa-gateway","correlation_id":"req_41ed083ed72c445c","method":"GET","path":"/ready","status":200,"duration_ms":1}
+{"timestamp":"2026-12-01T09:51:22.430Z","level":"info","service":"soan-luat-soa-gateway","correlation_id":"req_3feef241232541fc","method":"GET","path":"/.well-known/jwks.json","status":200,"duration_ms":29}
+{"timestamp":"2026-12-01T09:51:22.430Z","level":"info","service":"soan-luat-soa-gateway","correlation_id":"req_d61eb44ffb5046dd","method":"GET","path":"/openapi.yaml","status":200,"duration_ms":0}
+{"timestamp":"2026-12-01T09:51:22.430Z","level":"info","service":"soan-luat-soa-gateway","correlation_id":"req_1d2898c6e14d4de1","method":"GET","path":"/docs","status":200,"duration_ms":0}
+(pass) Soạn Luật Studio SOA Backend (Cloudflare Workers + 4 Isolated D1 Databases) > Health, Readiness, JWKS, Swagger UI, and OpenAPI contract endpoints work [44.43ms]
+{"timestamp":"2026-12-01T09:51:22.441Z","level":"info","service":"soan-luat-soa-gateway","correlation_id":"req_647e167f9f05445a","method":"POST","path":"/api/v1/auth/register","status":201,"duration_ms":9}
+{"timestamp":"2026-12-01T09:51:22.441Z","level":"info","service":"soan-luat-soa-gateway","correlation_id":"req_e796d7ced9334435","method":"POST","path":"/api/v1/auth/register","status":201,"duration_ms":0}
+{"timestamp":"2026-12-01T09:51:22.443Z","level":"info","service":"soan-luat-soa-gateway","correlation_id":"req_e8e9ad825d43496d","method":"POST","path":"/api/v1/auth/register","status":409,"duration_ms":2}
+{"timestamp":"2026-12-01T09:51:22.462Z","level":"info","service":"soan-luat-soa-gateway","correlation_id":"req_90a626f0795b4b6a","method":"POST","path":"/api/v1/auth/login","status":200,"duration_ms":19}
+{"timestamp":"2026-12-01T09:51:22.463Z","level":"info","service":"soan-luat-soa-gateway","correlation_id":"req_e7bad9fea94140cb","method":"GET","path":"/api/v1/auth/me","status":401,"duration_ms":1}
+{"timestamp":"2026-12-01T09:51:22.463Z","level":"info","service":"soan-luat-soa-gateway","correlation_id":"req_1cd91d8272b94477","method":"GET","path":"/api/v1/admin/stats","status":403,"duration_ms":0}
+{"timestamp":"2026-12-01T09:51:22.463Z","level":"info","service":"soan-luat-soa-gateway","correlation_id":"req_f486f9bbcad04244","method":"POST","path":"/api/v1/auth/refresh","status":422,"duration_ms":0}
+{"timestamp":"2026-12-01T09:51:22.465Z","level":"info","service":"soan-luat-soa-gateway","correlation_id":"req_fdfc2f4fbe224e6d","method":"POST","path":"/api/v1/auth/refresh","status":200,"duration_ms":2}
+{"timestamp":"2026-12-01T09:51:22.465Z","level":"info","service":"soan-luat-soa-gateway","correlation_id":"req_e2ad6aaab33d4d89","method":"POST","path":"/api/v1/auth/logout","status":204,"duration_ms":0}
+{"timestamp":"2026-12-01T09:51:22.472Z","level":"info","service":"soan-luat-soa-gateway","correlation_id":"req_ca8f0e951465424f","method":"POST","path":"/api/v1/auth/login","status":200,"duration_ms":7}
+{"timestamp":"2026-12-01T09:51:22.472Z","level":"info","service":"soan-luat-soa-gateway","correlation_id":"req_0d33b232dc754588","method":"GET","path":"/api/v1/admin/stats","status":200,"duration_ms":0}
+(pass) Soạn Luật Studio SOA Backend (Cloudflare Workers + 4 Isolated D1 Databases) > Auth lifecycle (register, login, refresh in body, 422 access-as-refresh, RBAC 403/200, logout) [41.91ms]
+{"timestamp":"2026-12-01T09:51:22.493Z","level":"info","service":"soan-luat-soa-gateway","correlation_id":"req_176d4be83b174cda","method":"POST","path":"/api/v1/auth/login","status":200,"duration_ms":19}
+{"timestamp":"2026-12-01T09:51:22.497Z","level":"info","service":"soan-luat-soa-gateway","correlation_id":"req_ddd2b4fbadcf42ba","method":"POST","path":"/api/v1/workspaces","status":201,"duration_ms":4}
+{"timestamp":"2026-12-01T09:51:22.497Z","level":"info","service":"soan-luat-soa-gateway","correlation_id":"req_c4e896cc89f24fd5","method":"GET","path":"/api/v1/workspaces/d4cc9249-b04b-4236-99f6-cb1ab9858aa1","status":200,"duration_ms":0}
+{"timestamp":"2026-12-01T09:51:22.497Z","level":"info","service":"soan-luat-soa-gateway","correlation_id":"req_95a169a5617c40a5","method":"GET","path":"/api/v1/documents","status":401,"duration_ms":0}
+{"timestamp":"2026-12-01T09:51:22.499Z","level":"info","service":"soan-luat-soa-gateway","correlation_id":"req_032403b0a9ba4001","method":"GET","path":"/api/v1/documents","status":200,"duration_ms":2}
+{"timestamp":"2026-12-01T09:51:22.499Z","level":"info","service":"soan-luat-soa-gateway","correlation_id":"req_94c4882f7e4447e7","method":"GET","path":"/api/v1/documents","status":400,"duration_ms":0}
+{"timestamp":"2026-12-01T09:51:22.499Z","level":"info","service":"soan-luat-soa-gateway","correlation_id":"req_606e0a9f83254087","method":"GET","path":"/api/v1/documents","status":200,"duration_ms":0}
+{"timestamp":"2026-12-01T09:51:22.500Z","level":"info","service":"soan-luat-soa-gateway","correlation_id":"req_df49de8b16fd4f14","method":"GET","path":"/api/v1/documents/6743b896-e8df-4f46-8bdf-7ba6ac08070c","status":200,"duration_ms":1}
+{"timestamp":"2026-12-01T09:51:22.500Z","level":"info","service":"soan-luat-soa-gateway","correlation_id":"req_6d2485b310a24071","method":"GET","path":"/api/v2/documents/6743b896-e8df-4f46-8bdf-7ba6ac08070c","status":304,"duration_ms":0}
+{"timestamp":"2026-12-01T09:51:22.500Z","level":"info","service":"soan-luat-soa-gateway","correlation_id":"req_3e52cb3bc4444860","method":"GET","path":"/api/v2/documents/6743b896-e8df-4f46-8bdf-7ba6ac08070c","status":200,"duration_ms":0}
+{"timestamp":"2026-12-01T09:51:22.501Z","level":"info","service":"soan-luat-soa-gateway","correlation_id":"req_199d67236d6b434e","method":"PATCH","path":"/api/v1/documents/6743b896-e8df-4f46-8bdf-7ba6ac08070c","status":412,"duration_ms":1}
+{"timestamp":"2026-12-01T09:51:22.503Z","level":"info","service":"soan-luat-soa-gateway","correlation_id":"req_859e1ee50f6546a8","method":"POST","path":"/api/v1/documents/6743b896-e8df-4f46-8bdf-7ba6ac08070c/provisions","status":201,"duration_ms":2}
+{"timestamp":"2026-12-01T09:51:22.511Z","level":"info","service":"soan-luat-soa-gateway","correlation_id":"req_e72210e65e794b8b","method":"GET","path":"/api/v2/documents/6743b896-e8df-4f46-8bdf-7ba6ac08070c/audit","status":200,"duration_ms":8}
+{"timestamp":"2026-12-01T09:51:22.512Z","level":"info","service":"soan-luat-soa-gateway","correlation_id":"req_11f17d5ba2344fad","method":"POST","path":"/api/v1/documents/6743b896-e8df-4f46-8bdf-7ba6ac08070c/audits","status":201,"duration_ms":0}
+{"timestamp":"2026-12-01T09:51:22.513Z","level":"info","service":"soan-luat-soa-gateway","correlation_id":"req_d89dc4e4bc164530","method":"GET","path":"/api/v1/documents/6743b896-e8df-4f46-8bdf-7ba6ac08070c/impact","status":200,"duration_ms":1}
+{"timestamp":"2026-12-01T09:51:22.515Z","level":"info","service":"soan-luat-soa-gateway","correlation_id":"req_4a3717dc932f47a5","method":"PUT","path":"/api/v1/document-relations/00000000-0000-4000-8000-000000009999","status":422,"duration_ms":2}
+{"timestamp":"2026-12-01T09:51:22.516Z","level":"info","service":"soan-luat-soa-gateway","correlation_id":"req_f0ed3f2cf3a6481f","method":"GET","path":"/api/v1/analysis/audit-summary","status":200,"duration_ms":1}
+{"timestamp":"2026-12-01T09:51:22.517Z","level":"info","service":"soan-luat-soa-gateway","correlation_id":"req_005021998ba34e7a","method":"GET","path":"/api/v1/workspaces/d4cc9249-b04b-4236-99f6-cb1ab9858aa1/audit-summary","status":200,"duration_ms":1}
+{"timestamp":"2026-12-01T09:51:22.517Z","level":"info","service":"soan-luat-soa-gateway","correlation_id":"req_a3e9e0cd4cfa4100","method":"GET","path":"/api/v1/violations","status":200,"duration_ms":0}
+{"timestamp":"2026-12-01T09:51:22.518Z","level":"info","service":"soan-luat-soa-gateway","correlation_id":"req_64b5de5e3a8941ee","method":"GET","path":"/api/v1/violations/134623e7-c545-47e8-8312-874b34efcdff/rules","status":200,"duration_ms":1}
+{"timestamp":"2026-12-01T09:51:22.518Z","level":"info","service":"soan-luat-soa-gateway","correlation_id":"req_ff8584766b7e4876","method":"GET","path":"/api/v1/violations/134623e7-c545-47e8-8312-874b34efcdff/rules","status":200,"duration_ms":0}
+{"timestamp":"2026-12-01T09:51:22.518Z","level":"info","service":"soan-luat-soa-gateway","correlation_id":"req_401ccc113d3944f7","method":"GET","path":"/api/v1/violations/134623e7-c545-47e8-8312-874b34efcdff/history","status":200,"duration_ms":0}
+{"timestamp":"2026-12-01T09:51:22.519Z","level":"info","service":"soan-luat-soa-gateway","correlation_id":"req_2069b10036334b0c","method":"DELETE","path":"/api/v1/workspaces/d4cc9249-b04b-4236-99f6-cb1ab9858aa1","status":202,"duration_ms":1}
+{"timestamp":"2026-12-01T09:51:22.519Z","level":"info","service":"soan-luat-soa-gateway","correlation_id":"req_94680dc20c494070","method":"GET","path":"/api/v1/workspaces/d4cc9249-b04b-4236-99f6-cb1ab9858aa1","status":404,"duration_ms":0}
+(pass) Soạn Luật Studio SOA Backend (Cloudflare Workers + 4 Isolated D1 Databases) > End-to-end business workflow: Workspace Saga -> Drafting v1/v2 + ETag + Cursor -> Logic Audit 16 rules -> Cascading Impact -> Violations as-of [46.50ms]
+
+ 3 pass
+ 0 fail
+ 75 expect() calls
+Ran 3 tests across 1 file. [279.00ms]

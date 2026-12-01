@@ -1,0 +1,136 @@
+newman
+
+Soan Luat Studio SOA — Week 13 E2E Collection
+
+→ 01. Healthz Liveness
+  GET https://soan-luat-soa-backend.nampe.workers.dev/healthz [200 OK, 1.12kB, 175ms]
+  ✓  200 OK
+  ✓  Has X-Correlation-Id
+  ✓  Status ok
+
+→ 02. Ready Probe (4 Cloudflare D1 DBs)
+  GET https://soan-luat-soa-backend.nampe.workers.dev/ready [200 OK, 1.16kB, 120ms]
+  ✓  200 Ready
+  ✓  All 4 D1 DBs ok
+
+→ 03. Public JWKS (RS256)
+  GET https://soan-luat-soa-backend.nampe.workers.dev/.well-known/jwks.json [200 OK, 1.53kB, 61ms]
+  ✓  200 JWKS
+  ✓  RS256 key exposed
+
+→ 04. Register Drafter Account (Idempotent)
+  POST https://soan-luat-soa-backend.nampe.workers.dev/api/v1/auth/register [201 Created, 1.3kB, 191ms]
+  ✓  201 Created
+  ✓  Location header set
+  ✓  Role is DRAFTER
+
+→ 05. Login and Obtain JWT Pair
+  POST https://soan-luat-soa-backend.nampe.workers.dev/api/v1/auth/login [200 OK, 2.87kB, 391ms]
+  ✓  200 Login
+  ✓  Bearer token pair returned
+
+→ 06. [Negative] GET /auth/me Without Token -> 401 RFC 9457
+  GET https://soan-luat-soa-backend.nampe.workers.dev/api/v1/auth/me [401 Unauthorized, 1.26kB, 35ms]
+  ✓  401 Unauthorized
+  ✓  RFC 9457 Content-Type
+  ✓  Has correlation_id
+
+→ 07. [Negative] GET /admin/stats as DRAFTER -> 403 RBAC
+  GET https://soan-luat-soa-backend.nampe.workers.dev/api/v1/admin/stats [403 Forbidden, 1.27kB, 56ms]
+  ✓  403 Forbidden
+  ✓  RFC 9457 Content-Type
+
+→ 08. [Negative] Refresh with Access Token in Body -> 422
+  POST https://soan-luat-soa-backend.nampe.workers.dev/api/v1/auth/refresh [422 Unprocessable Entity, 1.32kB, 43ms]
+  ✓  422 Unprocessable Entity
+  ✓  RFC 9457 Content-Type
+
+→ 09. Rotate Refresh Token in Body -> 200
+  POST https://soan-luat-soa-backend.nampe.workers.dev/api/v1/auth/refresh [200 OK, 2.87kB, 177ms]
+  ✓  200 Token Rotated
+
+→ 10. Create Seeded Workspace (Saga PROVISIONING -> READY)
+  POST https://soan-luat-soa-backend.nampe.workers.dev/api/v1/workspaces [201 Created, 1.47kB, 1937ms]
+  ✓  201 Created
+  ✓  Initial Saga status PROVISIONING
+
+→ 11. List Documents (Signed Cursor + Sparse Fieldsets)
+  GET https://soan-luat-soa-backend.nampe.workers.dev/api/v1/documents?strategy=cursor&limit=2&sort=-effective_from&fields=document_number,status [200 OK, 2.28kB, 85ms]
+  ✓  200 OK
+  ✓  Sparse fieldset preserves id
+
+→ 12. [Negative] Cursor Context Mismatch -> 400 RFC 9457
+  GET https://soan-luat-soa-backend.nampe.workers.dev/api/v1/documents?strategy=cursor&limit=2&sort=document_number&cursor=eyJsYXN0X2lkIjoiMmQwZDQ1YmYtNzg1Zi00NTRkLTg1MjYtMjExNWE3YjQ1MTY0IiwiY29udGV4dCI6eyJ3b3Jrc3BhY2UiOiIwNTViMGExZC1kY2YyLTQ2NzctYWE3YS05YzY5MjEwYjBkMzEiLCJxIjpudWxsLCJkb2N1bWVudF90eXBlIjpudWxsLCJzdGF0dXMiOm51bGwsImFnZW5jeSI6bnVsbCwic29ydCI6Ii1lZmZlY3RpdmVfZnJvbSxpZCJ9fQ.J8C719dSkaQwOgKzjHyzB3HTiuOSdGWeqqVffJp-RrU [400 Bad Request, 1.33kB, 83ms]
+  ✓  400 Bad Request on mismatched cursor context
+  ✓  RFC 9457 ProblemDetails
+
+→ 13. Find Draft 01/2026 & Compare v1 (Deprecated) vs v2
+  GET https://soan-luat-soa-backend.nampe.workers.dev/api/v1/documents?q=01/2026 [200 OK, 1.73kB, 62ms]
+  ✓  200 Found Draft
+
+→ 14. GET Document v2 (Structured Lifecycle + Provision Tree)
+  GET https://soan-luat-soa-backend.nampe.workers.dev/api/v2/documents/ad47ca1c-ef96-478d-8449-c1d4ca2cbe0e [200 OK, 2.74kB, 251ms]
+  ✓  200 Document v2
+  ✓  Has lifecycle and provision_tree
+
+→ 15. [Negative] PATCH Document with Stale ETag -> 412
+  PATCH https://soan-luat-soa-backend.nampe.workers.dev/api/v1/documents/ad47ca1c-ef96-478d-8449-c1d4ca2cbe0e [412 Precondition Failed, 1.4kB, 78ms]
+  ✓  412 Precondition Failed
+
+→ 16. Inject Faulty Provision -> Logic Audit v2 Detects Errors
+  POST https://soan-luat-soa-backend.nampe.workers.dev/api/v1/documents/ad47ca1c-ef96-478d-8449-c1d4ca2cbe0e/provisions [201 Created, 1.64kB, 231ms]
+  ✓  201 Provision Created
+
+→ 17. Run Deterministic 16-Rule Audit v2 -> FAIL
+  GET https://soan-luat-soa-backend.nampe.workers.dev/api/v2/documents/ad47ca1c-ef96-478d-8449-c1d4ca2cbe0e/audit [200 OK, 3.49kB, 101ms]
+  ✓  200 Audit Report v2
+  ✓  Detects logic errors
+
+→ 18. Cascading Impact Scope Analysis (max_depth=3)
+  GET https://soan-luat-soa-backend.nampe.workers.dev/api/v1/documents/ad47ca1c-ef96-478d-8449-c1d4ca2cbe0e/impact?max_depth=3 [200 OK, 2.98kB, 268ms]
+  ✓  200 Impact Scope
+  ✓  Direct impact NĐ 168/2024
+  ✓  Indirect depth-2 impact TT 73/2024
+
+→ 19. [Negative] Graph Local Replica Unknown Reference -> 422
+  PUT https://soan-luat-soa-backend.nampe.workers.dev/api/v1/document-relations/00000000-0000-4000-8000-000000009999 [422 Unprocessable Entity, 1.4kB, 61ms]
+  ✓  422 Unknown Reference
+  ✓  Problem type unknown-reference
+
+→ 20. Public Temporal as-of Query (2022 vs 2025) & Cleanup Workspace Saga (202)
+  GET https://soan-luat-soa-backend.nampe.workers.dev/api/v1/violations?q=%C4%91%C3%A8n%20%C4%91%E1%BB%8F [200 OK, 1.82kB, 1766ms]
+  ✓  200 Public Corpus Search
+
+→ 21. Violation Rules as_of=2025-06-01 (NĐ 168/2024 APPLIES 4 pts)
+  GET https://soan-luat-soa-backend.nampe.workers.dev/api/v1/violations/134623e7-c545-47e8-8312-874b34efcdff/rules?as_of=2025-06-01 [200 OK, 2.86kB, 123ms]
+  ✓  200 As-of Query
+  ✓  Car fine 18M-20M & APPLIES 4 points
+
+→ 22. Delete Workspace Saga -> 202 Accepted (DELETING)
+  DELETE https://soan-luat-soa-backend.nampe.workers.dev/api/v1/workspaces/055b0a1d-dcf2-4677-aa7a-9c69210b0d31 [202 Accepted, 1.45kB, 514ms]
+  ✓  202 Accepted
+  ✓  Status is DELETING
+
+→ 23. Logout Refresh Token -> 204 No Content
+  POST https://soan-luat-soa-backend.nampe.workers.dev/api/v1/auth/logout [204 No Content, 1kB, 86ms]
+  ✓  204 No Content
+
+┌─────────────────────────┬─────────────────────┬────────────────────┐
+│                         │            executed │             failed │
+├─────────────────────────┼─────────────────────┼────────────────────┤
+│              iterations │                   1 │                  0 │
+├─────────────────────────┼─────────────────────┼────────────────────┤
+│                requests │                  23 │                  0 │
+├─────────────────────────┼─────────────────────┼────────────────────┤
+│            test-scripts │                  23 │                  0 │
+├─────────────────────────┼─────────────────────┼────────────────────┤
+│      prerequest-scripts │                   2 │                  0 │
+├─────────────────────────┼─────────────────────┼────────────────────┤
+│              assertions │                  44 │                  0 │
+├─────────────────────────┴─────────────────────┴────────────────────┤
+│ total run duration: 7.2s                                           │
+├────────────────────────────────────────────────────────────────────┤
+│ total data received: 17.57kB (approx)                              │
+├────────────────────────────────────────────────────────────────────┤
+│ average response time: 299ms [min: 35ms, max: 1937ms, s.d.: 493ms] │
+└────────────────────────────────────────────────────────────────────┘

@@ -1,0 +1,771 @@
+openapi: 3.1.0
+info:
+    title: Legal Analysis Service API
+    version: 3.1.0
+    summary: Deterministic 16-Rule Logic Audit and Multi-Hop Cascading Impact Scope Analysis (`:8084`)
+    description: |
+        Owns `ANALYSIS_DB` (Cloudflare D1) storing persisted audit runs, findings, and cached workspace
+        audit summaries. Reads document snapshots via `drafting-catalog-service` (`/internal/v1/documents/{id}/snapshot`)
+        and graph neighborhoods via `knowledge-graph-service` (`/internal/v1/graph/neighborhood`).
+
+        Missing cross-service references (for instance during asynchronous cleanup after `document.deleted`)
+        or downstream circuit-breaker openings are handled cleanly as `completeness: PARTIAL` on audit
+        endpoints rather than failing with `500`.
+    contact:
+        name: Soạn Luật Studio Platform Team
+        email: team@soanluat.local
+    license:
+        name: MIT
+        identifier: MIT
+servers:
+    - url: http://localhost:8084
+      description: Legal Analysis Service
+security:
+    - BearerAuth: []
+tags:
+    - name: Analysis
+      description: Deterministic 16-rule legal logic audit and cascading impact scope analysis
+
+paths:
+    /api/v1/analysis/audit-summary:
+        parameters:
+            - $ref: "../../common.yaml#/components/parameters/CorrelationIdHeader"
+        get:
+            tags:
+                - Analysis
+            x-owner-service: legal-analysis-service
+            operationId: analysis.getWorkspaceAuditSummaryV2
+            summary: Get workspace-wide legal logic audit summary (canonical route)
+            description: |
+                Canonical workspace-wide audit summary endpoint using the unified `X-Workspace-Id` header
+                routing convention. Replaces the deprecated `/api/v1/workspaces/{workspaceId}/audit-summary`.
+            parameters:
+                - $ref: "../../common.yaml#/components/parameters/WorkspaceHeaderRequired"
+            responses:
+                "200":
+                    description: Workspace audit summary.
+                    headers:
+                        ETag:
+                            $ref: "../../common.yaml#/components/headers/ETag"
+                        X-Correlation-Id:
+                            $ref: "../../common.yaml#/components/headers/CorrelationId"
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/WorkspaceAuditSummary"
+                "400":
+                    $ref: "../../common.yaml#/components/responses/BadRequest"
+                "401":
+                    $ref: "../../common.yaml#/components/responses/Unauthorized"
+                "403":
+                    $ref: "../../common.yaml#/components/responses/Forbidden"
+                "404":
+                    $ref: "../../common.yaml#/components/responses/NotFound"
+                "429":
+                    $ref: "../../common.yaml#/components/responses/TooManyRequests"
+                "500":
+                    $ref: "../../common.yaml#/components/responses/InternalServerError"
+
+    /api/v1/workspaces/{workspaceId}/audit-summary:
+        parameters:
+            - $ref: "../../common.yaml#/components/parameters/CorrelationIdHeader"
+            - $ref: "../../common.yaml#/components/parameters/WorkspaceIdPath"
+        get:
+            tags:
+                - Analysis
+            x-owner-service: legal-analysis-service
+            operationId: analysis.getWorkspaceAuditSummary
+            deprecated: true
+            summary: Get workspace-wide legal logic audit summary (deprecated path)
+            description: |
+                Deprecated legacy route under `/api/v1/workspaces/*`. Migrate to
+                `GET /api/v1/analysis/audit-summary` with header `X-Workspace-Id`.
+            responses:
+                "200":
+                    description: Workspace audit summary.
+                    headers:
+                        ETag:
+                            $ref: "../../common.yaml#/components/headers/ETag"
+                        Deprecation:
+                            $ref: "../../common.yaml#/components/headers/Deprecation"
+                        Sunset:
+                            $ref: "../../common.yaml#/components/headers/Sunset"
+                        Link:
+                            $ref: "../../common.yaml#/components/headers/SuccessorLink"
+                        X-Correlation-Id:
+                            $ref: "../../common.yaml#/components/headers/CorrelationId"
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/WorkspaceAuditSummary"
+                "401":
+                    $ref: "../../common.yaml#/components/responses/Unauthorized"
+                "403":
+                    $ref: "../../common.yaml#/components/responses/Forbidden"
+                "404":
+                    $ref: "../../common.yaml#/components/responses/NotFound"
+                "429":
+                    $ref: "../../common.yaml#/components/responses/TooManyRequests"
+                "500":
+                    $ref: "../../common.yaml#/components/responses/InternalServerError"
+
+    /api/v1/documents/{documentId}/audit:
+        parameters:
+            - $ref: "../../common.yaml#/components/parameters/CorrelationIdHeader"
+            - $ref: "../../common.yaml#/components/parameters/DocumentIdPath"
+            - $ref: "../../common.yaml#/components/parameters/WorkspaceHeader"
+        get:
+            tags:
+                - Analysis
+            x-owner-service: legal-analysis-service
+            operationId: analysis.auditDocumentV1
+            deprecated: true
+            summary: Run deterministic 16-rule legal logic audit (v1 flat findings — deprecated)
+            description: |
+                Evaluates all 16 deterministic rules across 5 categories. Degrades gracefully to
+                `completeness: PARTIAL` when cross-service references are missing or `knowledge-graph-service` is unavailable.
+                Deprecated in favor of `GET /api/v2/documents/{documentId}/audit`.
+                **Access control**: When `X-Workspace-Id` is omitted, reads the public default reference legal corpus without authentication.
+                When `X-Workspace-Id` is provided, a valid Bearer JWT is required (`401`) and the caller must belong to the workspace (`403`).
+            security:
+                - {}
+                - BearerAuth: []
+            responses:
+                "200":
+                    description: Legal logic audit report (v1).
+                    headers:
+                        ETag:
+                            $ref: "../../common.yaml#/components/headers/ETag"
+                        Deprecation:
+                            $ref: "../../common.yaml#/components/headers/Deprecation"
+                        Sunset:
+                            $ref: "../../common.yaml#/components/headers/Sunset"
+                        Link:
+                            $ref: "../../common.yaml#/components/headers/SuccessorLink"
+                        X-Correlation-Id:
+                            $ref: "../../common.yaml#/components/headers/CorrelationId"
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/LogicAuditReportV1"
+                "401":
+                    $ref: "../../common.yaml#/components/responses/Unauthorized"
+                "403":
+                    $ref: "../../common.yaml#/components/responses/Forbidden"
+                "404":
+                    $ref: "../../common.yaml#/components/responses/NotFound"
+                "429":
+                    $ref: "../../common.yaml#/components/responses/TooManyRequests"
+                "500":
+                    $ref: "../../common.yaml#/components/responses/InternalServerError"
+
+    /api/v2/documents/{documentId}/audit:
+        parameters:
+            - $ref: "../../common.yaml#/components/parameters/CorrelationIdHeader"
+            - $ref: "../../common.yaml#/components/parameters/DocumentIdPath"
+            - $ref: "../../common.yaml#/components/parameters/WorkspaceHeader"
+        get:
+            tags:
+                - Analysis
+            x-owner-service: legal-analysis-service
+            operationId: analysis.auditDocumentV2
+            summary: Run deterministic 16-rule legal logic audit (v2 grouped by category)
+            description: |
+                Returns findings grouped by category along with severity counts and dependency completeness metadata.
+                Treats missing cross-service references or downstream outages as `completeness: PARTIAL` instead of failing.
+                **Access control**: When `X-Workspace-Id` is omitted, reads the public default reference legal corpus without authentication.
+                When `X-Workspace-Id` is provided, a valid Bearer JWT is required (`401`) and the caller must belong to the workspace (`403`).
+            security:
+                - {}
+                - BearerAuth: []
+            responses:
+                "200":
+                    description: Legal logic audit report (v2).
+                    headers:
+                        ETag:
+                            $ref: "../../common.yaml#/components/headers/ETag"
+                        X-Correlation-Id:
+                            $ref: "../../common.yaml#/components/headers/CorrelationId"
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/LogicAuditReportV2"
+                "401":
+                    $ref: "../../common.yaml#/components/responses/Unauthorized"
+                "403":
+                    $ref: "../../common.yaml#/components/responses/Forbidden"
+                "404":
+                    $ref: "../../common.yaml#/components/responses/NotFound"
+                "429":
+                    $ref: "../../common.yaml#/components/responses/TooManyRequests"
+                "500":
+                    $ref: "../../common.yaml#/components/responses/InternalServerError"
+
+    /api/v1/documents/{documentId}/audits:
+        parameters:
+            - $ref: "../../common.yaml#/components/parameters/CorrelationIdHeader"
+            - $ref: "../../common.yaml#/components/parameters/DocumentIdPath"
+            - $ref: "../../common.yaml#/components/parameters/WorkspaceHeaderRequired"
+        get:
+            tags:
+                - Analysis
+            x-owner-service: legal-analysis-service
+            operationId: analysis.listAuditRuns
+            summary: List persisted audit runs for a document
+            description: Returns historical `AuditRunReport` snapshots persisted in `ANALYSIS_DB` using the canonical v2 grouped structure.
+            parameters:
+                - $ref: "../../common.yaml#/components/parameters/StrategyParam"
+                - $ref: "../../common.yaml#/components/parameters/LimitParam"
+                - $ref: "../../common.yaml#/components/parameters/CursorParam"
+                - $ref: "../../common.yaml#/components/parameters/OffsetParam"
+            responses:
+                "200":
+                    description: Paginated audit run history.
+                    headers:
+                        X-Correlation-Id:
+                            $ref: "../../common.yaml#/components/headers/CorrelationId"
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/AuditRunListResponse"
+                "400":
+                    $ref: "../../common.yaml#/components/responses/BadRequest"
+                "401":
+                    $ref: "../../common.yaml#/components/responses/Unauthorized"
+                "403":
+                    $ref: "../../common.yaml#/components/responses/Forbidden"
+                "404":
+                    $ref: "../../common.yaml#/components/responses/NotFound"
+                "429":
+                    $ref: "../../common.yaml#/components/responses/TooManyRequests"
+                "500":
+                    $ref: "../../common.yaml#/components/responses/InternalServerError"
+        post:
+            tags:
+                - Analysis
+            x-owner-service: legal-analysis-service
+            operationId: analysis.createAuditRun
+            summary: Execute and persist a legal logic audit run
+            description: |
+                Runs deterministic logic audit, persists an `AuditRunReport` in `ANALYSIS_DB` with `trigger: MANUAL`,
+                and publishes `audit.completed` via transactional outbox to Cloudflare Queues. Supports `Idempotency-Key`.
+            parameters:
+                - $ref: "../../common.yaml#/components/parameters/IdempotencyKeyHeader"
+            responses:
+                "201":
+                    description: Audit run persisted.
+                    headers:
+                        Location:
+                            $ref: "../../common.yaml#/components/headers/Location"
+                        X-Correlation-Id:
+                            $ref: "../../common.yaml#/components/headers/CorrelationId"
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/AuditRunReport"
+                "401":
+                    $ref: "../../common.yaml#/components/responses/Unauthorized"
+                "403":
+                    $ref: "../../common.yaml#/components/responses/Forbidden"
+                "404":
+                    $ref: "../../common.yaml#/components/responses/NotFound"
+                "409":
+                    $ref: "../../common.yaml#/components/responses/Conflict"
+                "429":
+                    $ref: "../../common.yaml#/components/responses/TooManyRequests"
+                "500":
+                    $ref: "../../common.yaml#/components/responses/InternalServerError"
+
+    /api/v1/documents/{documentId}/impact:
+        parameters:
+            - $ref: "../../common.yaml#/components/parameters/CorrelationIdHeader"
+            - $ref: "../../common.yaml#/components/parameters/DocumentIdPath"
+            - $ref: "../../common.yaml#/components/parameters/WorkspaceHeader"
+        get:
+            tags:
+                - Analysis
+            x-owner-service: legal-analysis-service
+            operationId: analysis.analyzeImpactScope
+            summary: Analyze direct and multi-hop cascading impact scope
+            description: |
+                Computes 1-hop direct impacts, 2..`max_depth` BFS cascading impacts on dependent documents,
+                sanction shifts, unresolved frontier references, and prioritized synchronization checklist.
+                Returns `503 Service Unavailable` if `knowledge-graph-service` is unreachable or its Circuit Breaker is OPEN.
+                **Access control**: When `X-Workspace-Id` is omitted, reads the public default reference legal corpus without authentication.
+                When `X-Workspace-Id` is provided, a valid Bearer JWT is required (`401`) and the caller must belong to the workspace (`403`).
+            security:
+                - {}
+                - BearerAuth: []
+            parameters:
+                - name: max_depth
+                  in: query
+                  description: Maximum BFS propagation depth (1 to 5).
+                  schema:
+                      type: integer
+                      minimum: 1
+                      maximum: 5
+                      default: 3
+            responses:
+                "200":
+                    description: Impact scope report.
+                    headers:
+                        X-Correlation-Id:
+                            $ref: "../../common.yaml#/components/headers/CorrelationId"
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/ImpactScopeReport"
+                "400":
+                    $ref: "../../common.yaml#/components/responses/BadRequest"
+                "401":
+                    $ref: "../../common.yaml#/components/responses/Unauthorized"
+                "403":
+                    $ref: "../../common.yaml#/components/responses/Forbidden"
+                "404":
+                    $ref: "../../common.yaml#/components/responses/NotFound"
+                "429":
+                    $ref: "../../common.yaml#/components/responses/TooManyRequests"
+                "500":
+                    $ref: "../../common.yaml#/components/responses/InternalServerError"
+                "503":
+                    $ref: "../../common.yaml#/components/responses/ServiceUnavailable"
+
+components:
+    securitySchemes:
+        BearerAuth:
+            $ref: "../../common.yaml#/components/securitySchemes/BearerAuth"
+    schemas:
+        LogicAuditFinding:
+            type: object
+            required:
+                - code
+                - category
+                - severity
+                - message
+                - evidence
+                - suggestion
+            properties:
+                code:
+                    $ref: "../../common.yaml#/components/schemas/AuditRuleCode"
+                category:
+                    $ref: "../../common.yaml#/components/schemas/AuditCategory"
+                severity:
+                    type: string
+                    enum:
+                        - ERROR
+                        - WARNING
+                        - INFO
+                message:
+                    type: string
+                provision_id:
+                    type:
+                        - string
+                        - "null"
+                    format: uuid
+                related_document_id:
+                    type:
+                        - string
+                        - "null"
+                    format: uuid
+                related_provision_id:
+                    type:
+                        - string
+                        - "null"
+                    format: uuid
+                evidence:
+                    type: string
+                suggestion:
+                    type: string
+
+        AuditSummaryMetrics:
+            type: object
+            required:
+                - total_findings
+                - error_count
+                - warning_count
+                - info_count
+            properties:
+                total_findings:
+                    type: integer
+                    minimum: 0
+                    description: Total findings across all categories.
+                error_count:
+                    type: integer
+                    minimum: 0
+                    description: Count of ERROR-severity findings.
+                warning_count:
+                    type: integer
+                    minimum: 0
+                    description: Count of WARNING-severity findings.
+                info_count:
+                    type: integer
+                    minimum: 0
+                    description: Count of INFO-severity findings.
+
+        LogicAuditReportV1:
+            type: object
+            description: Deprecated v1 flat audit report preserved strictly for `GET /api/v1/documents/{documentId}/audit`.
+            required:
+                - document_id
+                - score
+                - status
+                - completeness
+                - degraded_dependencies
+                - findings
+                - evaluated_at
+            properties:
+                document_id:
+                    type: string
+                    format: uuid
+                score:
+                    type: integer
+                    minimum: 0
+                    maximum: 100
+                    description: Deterministic consistency score from 0 to 100.
+                status:
+                    type: string
+                    enum:
+                        - PASS
+                        - WARNING
+                        - FAIL
+                completeness:
+                    type: string
+                    enum:
+                        - COMPLETE
+                        - PARTIAL
+                degraded_dependencies:
+                    type: array
+                    items:
+                        type: string
+                findings:
+                    type: array
+                    items:
+                        $ref: "#/components/schemas/LogicAuditFinding"
+                evaluated_at:
+                    type: string
+                    format: date-time
+
+        LogicAuditReportV2:
+            type: object
+            required:
+                - document_id
+                - score
+                - status
+                - completeness
+                - degraded_dependencies
+                - summary_metrics
+                - by_category
+                - evaluated_at
+            properties:
+                document_id:
+                    type: string
+                    format: uuid
+                score:
+                    type: integer
+                    minimum: 0
+                    maximum: 100
+                    description: Deterministic consistency score from 0 to 100.
+                status:
+                    type: string
+                    enum:
+                        - PASS
+                        - WARNING
+                        - FAIL
+                completeness:
+                    type: string
+                    enum:
+                        - COMPLETE
+                        - PARTIAL
+                degraded_dependencies:
+                    type: array
+                    items:
+                        type: string
+                summary_metrics:
+                    $ref: "#/components/schemas/AuditSummaryMetrics"
+                by_category:
+                    type: object
+                    additionalProperties:
+                        type: array
+                        items:
+                            $ref: "#/components/schemas/LogicAuditFinding"
+                evaluated_at:
+                    type: string
+                    format: date-time
+
+        AuditRunReport:
+            type: object
+            description: Persisted audit run extending `LogicAuditReportV2` with immutable run identity, actor attribution, and trigger source.
+            required:
+                - audit_run_id
+                - created_by
+                - trigger
+                - document_id
+                - score
+                - status
+                - completeness
+                - degraded_dependencies
+                - summary_metrics
+                - by_category
+                - evaluated_at
+            properties:
+                audit_run_id:
+                    type: string
+                    format: uuid
+                    description: Unique persisted audit run UUIDv7.
+                created_by:
+                    type:
+                        - string
+                        - "null"
+                    format: uuid
+                    description: User UUID for `MANUAL` runs, or `null` for asynchronous `EVENT`-triggered runs.
+                trigger:
+                    type: string
+                    enum:
+                        - MANUAL
+                        - EVENT
+                    description: Execution origin (`MANUAL` API call or `EVENT` from Cloudflare Queues).
+                document_id:
+                    type: string
+                    format: uuid
+                score:
+                    type: integer
+                    minimum: 0
+                    maximum: 100
+                    description: Deterministic consistency score from 0 to 100.
+                status:
+                    type: string
+                    enum:
+                        - PASS
+                        - WARNING
+                        - FAIL
+                completeness:
+                    type: string
+                    enum:
+                        - COMPLETE
+                        - PARTIAL
+                degraded_dependencies:
+                    type: array
+                    items:
+                        type: string
+                summary_metrics:
+                    $ref: "#/components/schemas/AuditSummaryMetrics"
+                by_category:
+                    type: object
+                    additionalProperties:
+                        type: array
+                        items:
+                            $ref: "#/components/schemas/LogicAuditFinding"
+                evaluated_at:
+                    type: string
+                    format: date-time
+
+        AuditRunListResponse:
+            type: object
+            required:
+                - data
+                - pagination
+                - links
+            properties:
+                data:
+                    type: array
+                    items:
+                        $ref: "#/components/schemas/AuditRunReport"
+                pagination:
+                    $ref: "../../common.yaml#/components/schemas/PaginationMeta"
+                links:
+                    $ref: "../../common.yaml#/components/schemas/PaginationLinks"
+
+        ImpactScopeReport:
+            type: object
+            required:
+                - document_id
+                - max_depth
+                - risk_level
+                - direct_impacts
+                - indirect_impacts
+                - affected_provisions
+                - sanction_shifts
+                - affected_subjects
+                - unresolved_frontier
+                - synchronization_checklist
+            properties:
+                document_id:
+                    type: string
+                    format: uuid
+                max_depth:
+                    type: integer
+                    minimum: 1
+                    maximum: 5
+                    description: Applied BFS traversal depth limit.
+                risk_level:
+                    type: string
+                    enum:
+                        - LOW
+                        - MEDIUM
+                        - HIGH
+                direct_impacts:
+                    type: array
+                    items:
+                        type: object
+                        required:
+                            - target_document_id
+                            - document_number
+                            - relation_type
+                            - scope
+                        properties:
+                            target_document_id:
+                                type: string
+                                format: uuid
+                            document_number:
+                                type: string
+                            relation_type:
+                                $ref: "../../common.yaml#/components/schemas/DocumentRelationType"
+                            scope:
+                                $ref: "../../common.yaml#/components/schemas/RelationScope"
+                indirect_impacts:
+                    type: array
+                    items:
+                        type: object
+                        required:
+                            - target_document_id
+                            - document_number
+                            - depth
+                            - impact_path
+                            - reason
+                        properties:
+                            target_document_id:
+                                type: string
+                                format: uuid
+                            document_number:
+                                type: string
+                            depth:
+                                type: integer
+                                minimum: 2
+                                maximum: 5
+                                description: Hop distance from the edited document.
+                            impact_path:
+                                type: array
+                                items:
+                                    type: string
+                            reason:
+                                type: string
+                affected_provisions:
+                    type: array
+                    items:
+                        type: object
+                        required:
+                            - provision_id
+                            - document_id
+                            - relation_type
+                        properties:
+                            provision_id:
+                                type: string
+                                format: uuid
+                            document_id:
+                                type: string
+                                format: uuid
+                            relation_type:
+                                $ref: "../../common.yaml#/components/schemas/ProvisionRelationType"
+                sanction_shifts:
+                    type: array
+                    items:
+                        $ref: "../knowledge-graph/openapi.yaml#/components/schemas/SanctionChangeEdge"
+                affected_subjects:
+                    type: array
+                    items:
+                        type: string
+                unresolved_frontier:
+                    type: array
+                    items:
+                        type: string
+                synchronization_checklist:
+                    type: array
+                    items:
+                        type: object
+                        required:
+                            - priority
+                            - action
+                        properties:
+                            priority:
+                                type: string
+                                enum:
+                                    - HIGH
+                                    - MEDIUM
+                                    - LOW
+                            target_document_number:
+                                type:
+                                    - string
+                                    - "null"
+                            action:
+                                type: string
+
+        WorkspaceAuditSummary:
+            type: object
+            required:
+                - workspace_id
+                - total_documents
+                - total_errors
+                - total_warnings
+                - average_score
+                - documents
+                - updated_at
+            properties:
+                workspace_id:
+                    type: string
+                    format: uuid
+                total_documents:
+                    type: integer
+                    minimum: 0
+                    description: Total documents audited in this workspace.
+                total_errors:
+                    type: integer
+                    minimum: 0
+                    description: Sum of ERROR-severity findings across workspace documents.
+                total_warnings:
+                    type: integer
+                    minimum: 0
+                    description: Sum of WARNING-severity findings across workspace documents.
+                average_score:
+                    type: number
+                    minimum: 0
+                    maximum: 100
+                    description: Mean consistency score across all documents in the workspace.
+                documents:
+                    type: array
+                    items:
+                        type: object
+                        required:
+                            - document_id
+                            - document_number
+                            - score
+                            - status
+                            - error_count
+                            - warning_count
+                        properties:
+                            document_id:
+                                type: string
+                                format: uuid
+                            document_number:
+                                type: string
+                            score:
+                                type: integer
+                                minimum: 0
+                                maximum: 100
+                                description: Consistency score of the document (0-100).
+                            status:
+                                type: string
+                                enum:
+                                    - PASS
+                                    - WARNING
+                                    - FAIL
+                            error_count:
+                                type: integer
+                                minimum: 0
+                                description: Error findings count for the document.
+                            warning_count:
+                                type: integer
+                                minimum: 0
+                                description: Warning findings count for the document.
+                updated_at:
+                    type: string
+                    format: date-time

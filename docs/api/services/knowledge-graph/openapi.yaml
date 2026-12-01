@@ -1,0 +1,1578 @@
+openapi: 3.1.0
+info:
+    title: Knowledge Graph & Violations Service API
+    version: 3.1.0
+    summary: Legal Knowledge Graph, Idempotent Relations, Violations, and Temporal `as-of` History (`:8083`)
+    description: |
+        Owns `GRAPH_DB` (Cloudflare D1) storing directed document/provision relations, Mode 1 sanction change
+        edges, canonical traffic violations, rule lineages, structured sanctions, and temporal history.
+
+        ## Cross-Service Data Ownership & Local Reference Replica
+        `knowledge-graph-service` maintains a **local reference replica** (`document_id`, `provision_id`,
+        `workspace_id`, `status`) inside `GRAPH_DB` updated asynchronously via Cloudflare Queues events
+        (`document.created`, `document.updated`, `document.deleted`, `provision.mutated`).
+        - Write endpoints NEVER perform synchronous RPC calls to `drafting-catalog-service`.
+        - References missing from the local replica are rejected with `422 Unprocessable Entity`
+          (`type: https://api.soanluat.local/problems/unknown-reference`).
+        - Upon consuming `document.deleted`, `knowledge-graph-service` deletes all edges and rules referencing
+          the deleted document/provisions and emits `graph.relation_changed`.
+    contact:
+        name: Soạn Luật Studio Platform Team
+        email: team@soanluat.local
+    license:
+        name: MIT
+        identifier: MIT
+servers:
+    - url: http://localhost:8083
+      description: Knowledge Graph & Violations Service
+security:
+    - BearerAuth: []
+tags:
+    - name: Graph
+      description: Dual-mode legal knowledge graph and idempotent relation authoring backed by local reference replicas
+    - name: Violations
+      description: Traffic violations, rule lineages, structured sanctions, and temporal as-of queries
+    - name: Internal
+      description: Internal service-to-service endpoints (never routed by the API Gateway)
+
+paths:
+    /api/v1/graph:
+        parameters:
+            - $ref: "../../common.yaml#/components/parameters/CorrelationIdHeader"
+        get:
+            tags:
+                - Graph
+            x-owner-service: knowledge-graph-service
+            operationId: graph.getDualModeGraph
+            summary: Retrieve dual-mode legal knowledge graph
+            description: |
+                Returns nodes and edges for Mode 1 (`sanction_change`), Mode 2 (`document_influence`), or `all`.
+                **Access control**: When `X-Workspace-Id` is omitted, reads the public default reference legal corpus without authentication.
+                When `X-Workspace-Id` is provided, a valid Bearer JWT is required (`401`) and the caller must belong to the workspace (`403`).
+            security:
+                - {}
+                - BearerAuth: []
+            parameters:
+                - $ref: "../../common.yaml#/components/parameters/WorkspaceHeader"
+                - name: mode
+                  in: query
+                  description: Graph view mode.
+                  schema:
+                      type: string
+                      enum:
+                          - sanction_change
+                          - document_influence
+                          - all
+                      default: all
+                - $ref: "../../common.yaml#/components/parameters/IfNoneMatchHeader"
+            responses:
+                "200":
+                    description: Dual-mode graph payload.
+                    headers:
+                        ETag:
+                            $ref: "../../common.yaml#/components/headers/ETag"
+                        Cache-Control:
+                            $ref: "../../common.yaml#/components/headers/CacheControl"
+                        X-Correlation-Id:
+                            $ref: "../../common.yaml#/components/headers/CorrelationId"
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/DualModeGraphResponse"
+                "304":
+                    description: Not modified since client ETag.
+                "400":
+                    $ref: "../../common.yaml#/components/responses/BadRequest"
+                "401":
+                    $ref: "../../common.yaml#/components/responses/Unauthorized"
+                "403":
+                    $ref: "../../common.yaml#/components/responses/Forbidden"
+                "429":
+                    $ref: "../../common.yaml#/components/responses/TooManyRequests"
+                "500":
+                    $ref: "../../common.yaml#/components/responses/InternalServerError"
+
+    /api/v1/documents/{documentId}/relations:
+        parameters:
+            - $ref: "../../common.yaml#/components/parameters/CorrelationIdHeader"
+            - $ref: "../../common.yaml#/components/parameters/DocumentIdPath"
+            - $ref: "../../common.yaml#/components/parameters/WorkspaceHeader"
+        get:
+            tags:
+                - Graph
+            x-owner-service: knowledge-graph-service
+            operationId: graph.getDocumentRelations
+            summary: Get outgoing and incoming relations for a document
+            description: |
+                Separates verified `ACCEPTED` edges from `CANDIDATE` or `CONFLICT` observations.
+                **Access control**: When `X-Workspace-Id` is omitted, reads the public default reference legal corpus without authentication.
+                When `X-Workspace-Id` is provided, a valid Bearer JWT is required (`401`) and the caller must belong to the workspace (`403`).
+            security:
+                - {}
+                - BearerAuth: []
+            responses:
+                "200":
+                    description: Document relations grouped by verification status and direction.
+                    headers:
+                        X-Correlation-Id:
+                            $ref: "../../common.yaml#/components/headers/CorrelationId"
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/DocumentRelationsResponse"
+                "401":
+                    $ref: "../../common.yaml#/components/responses/Unauthorized"
+                "403":
+                    $ref: "../../common.yaml#/components/responses/Forbidden"
+                "404":
+                    $ref: "../../common.yaml#/components/responses/NotFound"
+                "429":
+                    $ref: "../../common.yaml#/components/responses/TooManyRequests"
+                "500":
+                    $ref: "../../common.yaml#/components/responses/InternalServerError"
+
+    /api/v1/document-relations/{relationId}:
+        parameters:
+            - $ref: "../../common.yaml#/components/parameters/CorrelationIdHeader"
+            - $ref: "../../common.yaml#/components/parameters/RelationIdPath"
+            - $ref: "../../common.yaml#/components/parameters/WorkspaceHeaderRequired"
+        put:
+            tags:
+                - Graph
+            x-owner-service: knowledge-graph-service
+            operationId: graph.upsertDocumentRelation
+            summary: Create or update a document relation (idempotent)
+            description: |
+                Idempotently writes a directed relation between two documents and publishes `graph.relation_changed`.
+                Validates `source_document_id` and `target_document_id` strictly against the local reference replica in `GRAPH_DB`
+                (never calls `drafting-catalog-service` synchronously); unknown references return `422`
+                (`https://api.soanluat.local/problems/unknown-reference`).
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema:
+                            $ref: "#/components/schemas/UpsertDocumentRelationRequest"
+            responses:
+                "200":
+                    description: Document relation updated.
+                    headers:
+                        X-Correlation-Id:
+                            $ref: "../../common.yaml#/components/headers/CorrelationId"
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/DocumentRelation"
+                "201":
+                    description: Document relation created.
+                    headers:
+                        X-Correlation-Id:
+                            $ref: "../../common.yaml#/components/headers/CorrelationId"
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/DocumentRelation"
+                "400":
+                    $ref: "../../common.yaml#/components/responses/BadRequest"
+                "401":
+                    $ref: "../../common.yaml#/components/responses/Unauthorized"
+                "403":
+                    $ref: "../../common.yaml#/components/responses/Forbidden"
+                "422":
+                    $ref: "../../common.yaml#/components/responses/UnprocessableEntity"
+                "429":
+                    $ref: "../../common.yaml#/components/responses/TooManyRequests"
+                "500":
+                    $ref: "../../common.yaml#/components/responses/InternalServerError"
+        delete:
+            tags:
+                - Graph
+            x-owner-service: knowledge-graph-service
+            operationId: graph.deleteDocumentRelation
+            summary: Delete a document relation
+            description: Deletes the relation edge and publishes `graph.relation_changed`.
+            responses:
+                "204":
+                    description: Document relation deleted.
+                    headers:
+                        X-Correlation-Id:
+                            $ref: "../../common.yaml#/components/headers/CorrelationId"
+                "401":
+                    $ref: "../../common.yaml#/components/responses/Unauthorized"
+                "403":
+                    $ref: "../../common.yaml#/components/responses/Forbidden"
+                "404":
+                    $ref: "../../common.yaml#/components/responses/NotFound"
+                "429":
+                    $ref: "../../common.yaml#/components/responses/TooManyRequests"
+                "500":
+                    $ref: "../../common.yaml#/components/responses/InternalServerError"
+
+    /api/v1/provisions/{provisionId}/relations:
+        parameters:
+            - $ref: "../../common.yaml#/components/parameters/CorrelationIdHeader"
+            - $ref: "../../common.yaml#/components/parameters/ProvisionIdPath"
+            - $ref: "../../common.yaml#/components/parameters/WorkspaceHeader"
+        get:
+            tags:
+                - Graph
+            x-owner-service: knowledge-graph-service
+            operationId: graph.getProvisionRelations
+            summary: Get relations linked to a provision
+            description: |
+                Returns outgoing and incoming provision-level amendment, repeal, or reference relations.
+                **Access control**: When `X-Workspace-Id` is omitted, reads the public default reference legal corpus without authentication.
+                When `X-Workspace-Id` is provided, a valid Bearer JWT is required (`401`) and the caller must belong to the workspace (`403`).
+            security:
+                - {}
+                - BearerAuth: []
+            responses:
+                "200":
+                    description: Provision relations.
+                    headers:
+                        X-Correlation-Id:
+                            $ref: "../../common.yaml#/components/headers/CorrelationId"
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/ProvisionRelationsResponse"
+                "401":
+                    $ref: "../../common.yaml#/components/responses/Unauthorized"
+                "403":
+                    $ref: "../../common.yaml#/components/responses/Forbidden"
+                "404":
+                    $ref: "../../common.yaml#/components/responses/NotFound"
+                "429":
+                    $ref: "../../common.yaml#/components/responses/TooManyRequests"
+                "500":
+                    $ref: "../../common.yaml#/components/responses/InternalServerError"
+
+    /api/v1/provision-relations/{relationId}:
+        parameters:
+            - $ref: "../../common.yaml#/components/parameters/CorrelationIdHeader"
+            - $ref: "../../common.yaml#/components/parameters/RelationIdPath"
+            - $ref: "../../common.yaml#/components/parameters/WorkspaceHeaderRequired"
+        put:
+            tags:
+                - Graph
+            x-owner-service: knowledge-graph-service
+            operationId: graph.upsertProvisionRelation
+            summary: Create or update a provision relation (idempotent)
+            description: |
+                Idempotently creates or updates a directed edge between two provisions and publishes `graph.relation_changed`.
+                Validates `source_provision_id` and `target_provision_id` against the local reference replica in `GRAPH_DB`;
+                unknown references return `422` (`https://api.soanluat.local/problems/unknown-reference`).
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema:
+                            $ref: "#/components/schemas/UpsertProvisionRelationRequest"
+            responses:
+                "200":
+                    description: Provision relation updated.
+                    headers:
+                        X-Correlation-Id:
+                            $ref: "../../common.yaml#/components/headers/CorrelationId"
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/ProvisionRelation"
+                "201":
+                    description: Provision relation created.
+                    headers:
+                        X-Correlation-Id:
+                            $ref: "../../common.yaml#/components/headers/CorrelationId"
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/ProvisionRelation"
+                "400":
+                    $ref: "../../common.yaml#/components/responses/BadRequest"
+                "401":
+                    $ref: "../../common.yaml#/components/responses/Unauthorized"
+                "403":
+                    $ref: "../../common.yaml#/components/responses/Forbidden"
+                "422":
+                    $ref: "../../common.yaml#/components/responses/UnprocessableEntity"
+                "429":
+                    $ref: "../../common.yaml#/components/responses/TooManyRequests"
+                "500":
+                    $ref: "../../common.yaml#/components/responses/InternalServerError"
+        delete:
+            tags:
+                - Graph
+            x-owner-service: knowledge-graph-service
+            operationId: graph.deleteProvisionRelation
+            summary: Delete a provision relation
+            description: Deletes a provision-level relation edge and publishes `graph.relation_changed`.
+            responses:
+                "204":
+                    description: Provision relation deleted.
+                    headers:
+                        X-Correlation-Id:
+                            $ref: "../../common.yaml#/components/headers/CorrelationId"
+                "401":
+                    $ref: "../../common.yaml#/components/responses/Unauthorized"
+                "403":
+                    $ref: "../../common.yaml#/components/responses/Forbidden"
+                "404":
+                    $ref: "../../common.yaml#/components/responses/NotFound"
+                "429":
+                    $ref: "../../common.yaml#/components/responses/TooManyRequests"
+                "500":
+                    $ref: "../../common.yaml#/components/responses/InternalServerError"
+
+    /api/v1/sanction-edges/{edgeId}:
+        parameters:
+            - $ref: "../../common.yaml#/components/parameters/CorrelationIdHeader"
+            - $ref: "../../common.yaml#/components/parameters/EdgeIdPath"
+            - $ref: "../../common.yaml#/components/parameters/WorkspaceHeaderRequired"
+        put:
+            tags:
+                - Graph
+            x-owner-service: knowledge-graph-service
+            operationId: graph.upsertSanctionEdge
+            summary: Create or update a sanction change edge (idempotent)
+            description: |
+                Writes a Mode 1 sanction shift edge comparing penalties across documents and publishes `sanction.changed`.
+                Validates document references against the local reference replica in `GRAPH_DB`; unknown references return
+                `422` (`https://api.soanluat.local/problems/unknown-reference`).
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema:
+                            $ref: "#/components/schemas/UpsertSanctionEdgeRequest"
+            responses:
+                "200":
+                    description: Sanction edge updated.
+                    headers:
+                        X-Correlation-Id:
+                            $ref: "../../common.yaml#/components/headers/CorrelationId"
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/SanctionChangeEdge"
+                "201":
+                    description: Sanction edge created.
+                    headers:
+                        X-Correlation-Id:
+                            $ref: "../../common.yaml#/components/headers/CorrelationId"
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/SanctionChangeEdge"
+                "400":
+                    $ref: "../../common.yaml#/components/responses/BadRequest"
+                "401":
+                    $ref: "../../common.yaml#/components/responses/Unauthorized"
+                "403":
+                    $ref: "../../common.yaml#/components/responses/Forbidden"
+                "422":
+                    $ref: "../../common.yaml#/components/responses/UnprocessableEntity"
+                "429":
+                    $ref: "../../common.yaml#/components/responses/TooManyRequests"
+                "500":
+                    $ref: "../../common.yaml#/components/responses/InternalServerError"
+        delete:
+            tags:
+                - Graph
+            x-owner-service: knowledge-graph-service
+            operationId: graph.deleteSanctionEdge
+            summary: Delete a sanction change edge
+            description: Removes a Mode 1 sanction change edge and publishes `sanction.changed`.
+            responses:
+                "204":
+                    description: Sanction edge deleted.
+                    headers:
+                        X-Correlation-Id:
+                            $ref: "../../common.yaml#/components/headers/CorrelationId"
+                "401":
+                    $ref: "../../common.yaml#/components/responses/Unauthorized"
+                "403":
+                    $ref: "../../common.yaml#/components/responses/Forbidden"
+                "404":
+                    $ref: "../../common.yaml#/components/responses/NotFound"
+                "429":
+                    $ref: "../../common.yaml#/components/responses/TooManyRequests"
+                "500":
+                    $ref: "../../common.yaml#/components/responses/InternalServerError"
+
+    /api/v1/violations:
+        parameters:
+            - $ref: "../../common.yaml#/components/parameters/CorrelationIdHeader"
+        get:
+            tags:
+                - Violations
+            x-owner-service: knowledge-graph-service
+            operationId: graph.listViolations
+            summary: Search and list canonical traffic violations
+            description: |
+                Lists canonical violations in the workspace with full-text search, sorting, sparse fieldsets, and dual pagination.
+                **Access control**: When `X-Workspace-Id` is omitted, reads the public default reference legal corpus without authentication.
+                When `X-Workspace-Id` is provided, a valid Bearer JWT is required (`401`) and the caller must belong to the workspace (`403`).
+            security:
+                - {}
+                - BearerAuth: []
+            parameters:
+                - $ref: "../../common.yaml#/components/parameters/WorkspaceHeader"
+                - name: q
+                  in: query
+                  description: Search query on `canonical_name`, `action`, `target`, or `aliases`.
+                  schema:
+                      type: string
+                - $ref: "../../common.yaml#/components/parameters/StrategyParam"
+                - $ref: "../../common.yaml#/components/parameters/LimitParam"
+                - $ref: "../../common.yaml#/components/parameters/CursorParam"
+                - $ref: "../../common.yaml#/components/parameters/OffsetParam"
+                - $ref: "../../common.yaml#/components/parameters/SortParam"
+                - $ref: "../../common.yaml#/components/parameters/FieldsParam"
+            responses:
+                "200":
+                    description: Paginated list of traffic violations.
+                    headers:
+                        X-Correlation-Id:
+                            $ref: "../../common.yaml#/components/headers/CorrelationId"
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/ViolationListResponse"
+                "400":
+                    $ref: "../../common.yaml#/components/responses/BadRequest"
+                "401":
+                    $ref: "../../common.yaml#/components/responses/Unauthorized"
+                "403":
+                    $ref: "../../common.yaml#/components/responses/Forbidden"
+                "429":
+                    $ref: "../../common.yaml#/components/responses/TooManyRequests"
+                "500":
+                    $ref: "../../common.yaml#/components/responses/InternalServerError"
+        post:
+            tags:
+                - Violations
+            x-owner-service: knowledge-graph-service
+            operationId: graph.createViolation
+            summary: Create a canonical traffic violation
+            description: |
+                Registers a canonical violation behavior identity in the workspace. Supports `Idempotency-Key`.
+                If an optional `source_document_id` reference is supplied and missing from the local reference replica,
+                returns `422 Unprocessable Entity` (`https://api.soanluat.local/problems/unknown-reference`).
+            parameters:
+                - $ref: "../../common.yaml#/components/parameters/WorkspaceHeaderRequired"
+                - $ref: "../../common.yaml#/components/parameters/IdempotencyKeyHeader"
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema:
+                            $ref: "#/components/schemas/CreateViolationRequest"
+            responses:
+                "201":
+                    description: Violation created.
+                    headers:
+                        Location:
+                            $ref: "../../common.yaml#/components/headers/Location"
+                        X-Correlation-Id:
+                            $ref: "../../common.yaml#/components/headers/CorrelationId"
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/TrafficViolation"
+                "400":
+                    $ref: "../../common.yaml#/components/responses/BadRequest"
+                "401":
+                    $ref: "../../common.yaml#/components/responses/Unauthorized"
+                "403":
+                    $ref: "../../common.yaml#/components/responses/Forbidden"
+                "409":
+                    $ref: "../../common.yaml#/components/responses/Conflict"
+                "422":
+                    $ref: "../../common.yaml#/components/responses/UnprocessableEntity"
+                "429":
+                    $ref: "../../common.yaml#/components/responses/TooManyRequests"
+                "500":
+                    $ref: "../../common.yaml#/components/responses/InternalServerError"
+
+    /api/v1/violations/{violationId}:
+        parameters:
+            - $ref: "../../common.yaml#/components/parameters/CorrelationIdHeader"
+            - $ref: "../../common.yaml#/components/parameters/ViolationIdPath"
+            - $ref: "../../common.yaml#/components/parameters/WorkspaceHeader"
+        get:
+            tags:
+                - Violations
+            x-owner-service: knowledge-graph-service
+            operationId: graph.getViolation
+            summary: Get traffic violation details and rule lineages
+            description: |
+                Returns canonical violation metadata together with its separated `RuleLineage` entries.
+                **Access control**: When `X-Workspace-Id` is omitted, reads the public default reference legal corpus without authentication.
+                When `X-Workspace-Id` is provided, a valid Bearer JWT is required (`401`) and the caller must belong to the workspace (`403`).
+            security:
+                - {}
+                - BearerAuth: []
+            responses:
+                "200":
+                    description: Violation detail with lineages.
+                    headers:
+                        X-Correlation-Id:
+                            $ref: "../../common.yaml#/components/headers/CorrelationId"
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/ViolationDetail"
+                "401":
+                    $ref: "../../common.yaml#/components/responses/Unauthorized"
+                "403":
+                    $ref: "../../common.yaml#/components/responses/Forbidden"
+                "404":
+                    $ref: "../../common.yaml#/components/responses/NotFound"
+                "429":
+                    $ref: "../../common.yaml#/components/responses/TooManyRequests"
+                "500":
+                    $ref: "../../common.yaml#/components/responses/InternalServerError"
+        patch:
+            tags:
+                - Violations
+            x-owner-service: knowledge-graph-service
+            operationId: graph.updateViolation
+            summary: Update canonical violation metadata
+            description: Updates canonical name, conditions, or aliases of a traffic violation.
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema:
+                            $ref: "#/components/schemas/UpdateViolationRequest"
+            responses:
+                "200":
+                    description: Violation updated.
+                    headers:
+                        X-Correlation-Id:
+                            $ref: "../../common.yaml#/components/headers/CorrelationId"
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/TrafficViolation"
+                "400":
+                    $ref: "../../common.yaml#/components/responses/BadRequest"
+                "401":
+                    $ref: "../../common.yaml#/components/responses/Unauthorized"
+                "403":
+                    $ref: "../../common.yaml#/components/responses/Forbidden"
+                "404":
+                    $ref: "../../common.yaml#/components/responses/NotFound"
+                "429":
+                    $ref: "../../common.yaml#/components/responses/TooManyRequests"
+                "500":
+                    $ref: "../../common.yaml#/components/responses/InternalServerError"
+        delete:
+            tags:
+                - Violations
+            x-owner-service: knowledge-graph-service
+            operationId: graph.deleteViolation
+            summary: Delete a traffic violation
+            description: Removes a violation and its associated lineages and rules.
+            responses:
+                "204":
+                    description: Violation deleted.
+                    headers:
+                        X-Correlation-Id:
+                            $ref: "../../common.yaml#/components/headers/CorrelationId"
+                "401":
+                    $ref: "../../common.yaml#/components/responses/Unauthorized"
+                "403":
+                    $ref: "../../common.yaml#/components/responses/Forbidden"
+                "404":
+                    $ref: "../../common.yaml#/components/responses/NotFound"
+                "429":
+                    $ref: "../../common.yaml#/components/responses/TooManyRequests"
+                "500":
+                    $ref: "../../common.yaml#/components/responses/InternalServerError"
+
+    /api/v1/violations/{violationId}/rules:
+        parameters:
+            - $ref: "../../common.yaml#/components/parameters/CorrelationIdHeader"
+            - $ref: "../../common.yaml#/components/parameters/ViolationIdPath"
+            - $ref: "../../common.yaml#/components/parameters/WorkspaceHeader"
+        get:
+            tags:
+                - Violations
+            x-owner-service: knowledge-graph-service
+            operationId: graph.getViolationRulesAsOf
+            summary: Query applicable rules for a violation at a given date (as-of)
+            description: |
+                Deterministically resolves applicable rules per `RuleLineage` at `as_of` (defaults to today)
+                with explicit `point_deduction_applicability` (`APPLIES | NOT_APPLICABLE | UNKNOWN`).
+                **Access control**: When `X-Workspace-Id` is omitted, reads the public default reference legal corpus without authentication.
+                When `X-Workspace-Id` is provided, a valid Bearer JWT is required (`401`) and the caller must belong to the workspace (`403`).
+            security:
+                - {}
+                - BearerAuth: []
+            parameters:
+                - name: as_of
+                  in: query
+                  description: Target ISO date (YYYY-MM-DD). Defaults to current UTC date.
+                  schema:
+                      type: string
+                      format: date
+            responses:
+                "200":
+                    description: Applicable rules separated by lineage as of the requested date.
+                    headers:
+                        X-Correlation-Id:
+                            $ref: "../../common.yaml#/components/headers/CorrelationId"
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/ViolationRulesAsOfResponse"
+                "400":
+                    $ref: "../../common.yaml#/components/responses/BadRequest"
+                "401":
+                    $ref: "../../common.yaml#/components/responses/Unauthorized"
+                "403":
+                    $ref: "../../common.yaml#/components/responses/Forbidden"
+                "404":
+                    $ref: "../../common.yaml#/components/responses/NotFound"
+                "429":
+                    $ref: "../../common.yaml#/components/responses/TooManyRequests"
+                "500":
+                    $ref: "../../common.yaml#/components/responses/InternalServerError"
+        post:
+            tags:
+                - Violations
+            x-owner-service: knowledge-graph-service
+            operationId: graph.createViolationRule
+            summary: Add a violation rule and structured sanction
+            description: |
+                Attaches a new rule + structured sanction to a `RuleLineage` and publishes `sanction.changed`.
+                Supports `Idempotency-Key`.
+                Returns `422 Unprocessable Entity` in two semantic cases:
+                - `https://api.soanluat.local/problems/unknown-reference`: `document_id` or `provision_id` does not exist in the local reference replica;
+                - `https://api.soanluat.local/problems/inconsistent-sanction`: `fine_min > fine_max`, `effective_from > effective_to`, or invalid `point_deduction_applicability` combination.
+            parameters:
+                - $ref: "../../common.yaml#/components/parameters/IdempotencyKeyHeader"
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema:
+                            $ref: "#/components/schemas/CreateViolationRuleRequest"
+            responses:
+                "201":
+                    description: Violation rule created.
+                    headers:
+                        Location:
+                            $ref: "../../common.yaml#/components/headers/Location"
+                        X-Correlation-Id:
+                            $ref: "../../common.yaml#/components/headers/CorrelationId"
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/ViolationRule"
+                "400":
+                    $ref: "../../common.yaml#/components/responses/BadRequest"
+                "401":
+                    $ref: "../../common.yaml#/components/responses/Unauthorized"
+                "403":
+                    $ref: "../../common.yaml#/components/responses/Forbidden"
+                "404":
+                    $ref: "../../common.yaml#/components/responses/NotFound"
+                "409":
+                    $ref: "../../common.yaml#/components/responses/Conflict"
+                "422":
+                    $ref: "../../common.yaml#/components/responses/UnprocessableEntity"
+                "429":
+                    $ref: "../../common.yaml#/components/responses/TooManyRequests"
+                "500":
+                    $ref: "../../common.yaml#/components/responses/InternalServerError"
+
+    /api/v1/violations/{violationId}/history:
+        parameters:
+            - $ref: "../../common.yaml#/components/parameters/CorrelationIdHeader"
+            - $ref: "../../common.yaml#/components/parameters/ViolationIdPath"
+            - $ref: "../../common.yaml#/components/parameters/WorkspaceHeader"
+        get:
+            tags:
+                - Violations
+            x-owner-service: knowledge-graph-service
+            operationId: graph.getViolationHistory
+            summary: Get temporal lineage history and typed semantic diffs for a violation
+            description: |
+                Returns chronological rule transitions per `RuleLineage` including typed `SanctionSemanticDiff` records.
+                **Access control**: When `X-Workspace-Id` is omitted, reads the public default reference legal corpus without authentication.
+                When `X-Workspace-Id` is provided, a valid Bearer JWT is required (`401`) and the caller must belong to the workspace (`403`).
+            security:
+                - {}
+                - BearerAuth: []
+            responses:
+                "200":
+                    description: Violation history grouped by lineage.
+                    headers:
+                        X-Correlation-Id:
+                            $ref: "../../common.yaml#/components/headers/CorrelationId"
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/ViolationHistoryResponse"
+                "401":
+                    $ref: "../../common.yaml#/components/responses/Unauthorized"
+                "403":
+                    $ref: "../../common.yaml#/components/responses/Forbidden"
+                "404":
+                    $ref: "../../common.yaml#/components/responses/NotFound"
+                "429":
+                    $ref: "../../common.yaml#/components/responses/TooManyRequests"
+                "500":
+                    $ref: "../../common.yaml#/components/responses/InternalServerError"
+
+    /internal/v1/graph/neighborhood:
+        x-internal: true
+        parameters:
+            - $ref: "../../common.yaml#/components/parameters/CorrelationIdHeader"
+            - $ref: "../../common.yaml#/components/parameters/WorkspaceHeaderRequired"
+        get:
+            tags:
+                - Internal
+            x-internal: true
+            x-owner-service: knowledge-graph-service
+            operationId: graph.internalGetNeighborhood
+            summary: Internal k-hop graph neighborhood for legal-analysis-service
+            description: |
+                Internal service-to-service endpoint NEVER exposed on the public API Gateway.
+                Called by `legal-analysis-service` to retrieve the `max_depth`-hop document relations,
+                provision relations, and sanction shift edges centered on `document_id`.
+
+                **Caller Resilience Contract**:
+                - Timeout: `2000 ms` per attempt.
+                - Retry: up to 2 idempotent retries (`100 ms`, `300 ms` + `0-50 ms` jitter) on network error or HTTP `502`/`503`/`504`.
+                - Circuit Breaker: opens after 5 consecutive failures (or >50% error rate across 10 calls), remains `OPEN` for `15 s`, then probes with 2 `HALF-OPEN` requests.
+                - Fallback: during `audit`, `legal-analysis-service` degrades gracefully to `completeness: PARTIAL`; during `impact`, returns `503 Service Unavailable`.
+            parameters:
+                - name: document_id
+                  in: query
+                  required: true
+                  description: Root document UUID for neighborhood extraction.
+                  schema:
+                      type: string
+                      format: uuid
+                - name: max_depth
+                  in: query
+                  required: false
+                  description: Maximum traversal depth (1-5).
+                  schema:
+                      type: integer
+                      minimum: 1
+                      maximum: 5
+                      default: 3
+            responses:
+                "200":
+                    description: Subgraph neighborhood around the target document.
+                    headers:
+                        X-Correlation-Id:
+                            $ref: "../../common.yaml#/components/headers/CorrelationId"
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/DualModeGraphResponse"
+                "400":
+                    $ref: "../../common.yaml#/components/responses/BadRequest"
+                "401":
+                    $ref: "../../common.yaml#/components/responses/Unauthorized"
+                "404":
+                    $ref: "../../common.yaml#/components/responses/NotFound"
+                "429":
+                    $ref: "../../common.yaml#/components/responses/TooManyRequests"
+                "500":
+                    $ref: "../../common.yaml#/components/responses/InternalServerError"
+
+components:
+    securitySchemes:
+        BearerAuth:
+            $ref: "../../common.yaml#/components/securitySchemes/BearerAuth"
+    schemas:
+        DocumentRelation:
+            type: object
+            required:
+                - id
+                - workspace_id
+                - source_document_id
+                - target_document_id
+                - relation_type
+                - scope
+                - status
+            properties:
+                id:
+                    type: string
+                    format: uuid
+                workspace_id:
+                    type: string
+                    format: uuid
+                source_document_id:
+                    type: string
+                    format: uuid
+                target_document_id:
+                    type: string
+                    format: uuid
+                relation_type:
+                    $ref: "../../common.yaml#/components/schemas/DocumentRelationType"
+                scope:
+                    $ref: "../../common.yaml#/components/schemas/RelationScope"
+                effective_date:
+                    type:
+                        - string
+                        - "null"
+                    format: date
+                evidence_text:
+                    type:
+                        - string
+                        - "null"
+                status:
+                    $ref: "../../common.yaml#/components/schemas/RelationStatus"
+
+        UpsertDocumentRelationRequest:
+            type: object
+            required:
+                - source_document_id
+                - target_document_id
+                - relation_type
+            properties:
+                source_document_id:
+                    type: string
+                    format: uuid
+                target_document_id:
+                    type: string
+                    format: uuid
+                relation_type:
+                    $ref: "../../common.yaml#/components/schemas/DocumentRelationType"
+                scope:
+                    $ref: "../../common.yaml#/components/schemas/RelationScope"
+                effective_date:
+                    type:
+                        - string
+                        - "null"
+                    format: date
+                evidence_text:
+                    type:
+                        - string
+                        - "null"
+                status:
+                    $ref: "../../common.yaml#/components/schemas/RelationStatus"
+
+        DocumentRelationsResponse:
+            type: object
+            required:
+                - document_id
+                - accepted_outgoing
+                - accepted_incoming
+                - candidates
+            properties:
+                document_id:
+                    type: string
+                    format: uuid
+                accepted_outgoing:
+                    type: array
+                    items:
+                        $ref: "#/components/schemas/DocumentRelation"
+                accepted_incoming:
+                    type: array
+                    items:
+                        $ref: "#/components/schemas/DocumentRelation"
+                candidates:
+                    type: array
+                    items:
+                        $ref: "#/components/schemas/DocumentRelation"
+
+        ProvisionRelation:
+            type: object
+            required:
+                - id
+                - workspace_id
+                - source_provision_id
+                - target_provision_id
+                - relation_type
+                - status
+            properties:
+                id:
+                    type: string
+                    format: uuid
+                workspace_id:
+                    type: string
+                    format: uuid
+                source_provision_id:
+                    type: string
+                    format: uuid
+                target_provision_id:
+                    type: string
+                    format: uuid
+                relation_type:
+                    $ref: "../../common.yaml#/components/schemas/ProvisionRelationType"
+                effective_date:
+                    type:
+                        - string
+                        - "null"
+                    format: date
+                evidence_text:
+                    type:
+                        - string
+                        - "null"
+                status:
+                    $ref: "../../common.yaml#/components/schemas/RelationStatus"
+
+        UpsertProvisionRelationRequest:
+            type: object
+            required:
+                - source_provision_id
+                - target_provision_id
+                - relation_type
+            properties:
+                source_provision_id:
+                    type: string
+                    format: uuid
+                target_provision_id:
+                    type: string
+                    format: uuid
+                relation_type:
+                    $ref: "../../common.yaml#/components/schemas/ProvisionRelationType"
+                effective_date:
+                    type:
+                        - string
+                        - "null"
+                    format: date
+                evidence_text:
+                    type:
+                        - string
+                        - "null"
+                status:
+                    $ref: "../../common.yaml#/components/schemas/RelationStatus"
+
+        ProvisionRelationsResponse:
+            type: object
+            required:
+                - provision_id
+                - outgoing
+                - incoming
+            properties:
+                provision_id:
+                    type: string
+                    format: uuid
+                outgoing:
+                    type: array
+                    items:
+                        $ref: "#/components/schemas/ProvisionRelation"
+                incoming:
+                    type: array
+                    items:
+                        $ref: "#/components/schemas/ProvisionRelation"
+
+        SanctionChangeEdge:
+            type: object
+            required:
+                - id
+                - workspace_id
+                - source_document_id
+                - target_document_id
+                - violation_id
+                - direction
+                - summary
+            properties:
+                id:
+                    type: string
+                    format: uuid
+                workspace_id:
+                    type: string
+                    format: uuid
+                source_document_id:
+                    type: string
+                    format: uuid
+                target_document_id:
+                    type: string
+                    format: uuid
+                violation_id:
+                    type: string
+                    format: uuid
+                direction:
+                    type: string
+                    enum:
+                        - INCREASED
+                        - DECREASED
+                        - ADDED
+                        - REPEALED
+                        - UNCHANGED
+                delta_percent:
+                    type:
+                        - number
+                        - "null"
+                    description: Signed percentage change in midpoint monetary fine compared to the prior rule.
+                summary:
+                    type: string
+
+        UpsertSanctionEdgeRequest:
+            type: object
+            required:
+                - source_document_id
+                - target_document_id
+                - violation_id
+                - direction
+                - summary
+            properties:
+                source_document_id:
+                    type: string
+                    format: uuid
+                target_document_id:
+                    type: string
+                    format: uuid
+                violation_id:
+                    type: string
+                    format: uuid
+                direction:
+                    type: string
+                    enum:
+                        - INCREASED
+                        - DECREASED
+                        - ADDED
+                        - REPEALED
+                        - UNCHANGED
+                delta_percent:
+                    type:
+                        - number
+                        - "null"
+                    description: Signed percentage change in midpoint monetary fine.
+                summary:
+                    type: string
+
+        DualModeGraphResponse:
+            type: object
+            required:
+                - mode
+                - nodes
+                - document_relations
+                - provision_relations
+                - sanction_edges
+            properties:
+                mode:
+                    type: string
+                    enum:
+                        - sanction_change
+                        - document_influence
+                        - all
+                nodes:
+                    type: array
+                    items:
+                        type: object
+                        required:
+                            - id
+                            - node_type
+                            - label
+                        properties:
+                            id:
+                                type: string
+                                format: uuid
+                            node_type:
+                                type: string
+                                enum:
+                                    - DOCUMENT
+                                    - PROVISION
+                                    - VIOLATION
+                            label:
+                                type: string
+                            status:
+                                type:
+                                    - string
+                                    - "null"
+                document_relations:
+                    type: array
+                    items:
+                        $ref: "#/components/schemas/DocumentRelation"
+                provision_relations:
+                    type: array
+                    items:
+                        $ref: "#/components/schemas/ProvisionRelation"
+                sanction_edges:
+                    type: array
+                    items:
+                        $ref: "#/components/schemas/SanctionChangeEdge"
+
+        TrafficViolation:
+            type: object
+            required:
+                - id
+                - workspace_id
+                - canonical_name
+                - action
+                - aliases
+            properties:
+                id:
+                    type: string
+                    format: uuid
+                workspace_id:
+                    type: string
+                    format: uuid
+                canonical_name:
+                    type: string
+                action:
+                    type: string
+                target:
+                    type:
+                        - string
+                        - "null"
+                location:
+                    type:
+                        - string
+                        - "null"
+                core_conditions:
+                    type:
+                        - string
+                        - "null"
+                aliases:
+                    type: array
+                    items:
+                        type: string
+
+        TrafficViolationSparse:
+            type: object
+            description: Sparse fieldset projection of `TrafficViolation` returned when `fields` is supplied. `id` is always required.
+            required:
+                - id
+            properties:
+                id:
+                    type: string
+                    format: uuid
+                workspace_id:
+                    type: string
+                    format: uuid
+                canonical_name:
+                    type: string
+                action:
+                    type: string
+                target:
+                    type:
+                        - string
+                        - "null"
+                location:
+                    type:
+                        - string
+                        - "null"
+                core_conditions:
+                    type:
+                        - string
+                        - "null"
+                aliases:
+                    type: array
+                    items:
+                        type: string
+
+        CreateViolationRequest:
+            type: object
+            required:
+                - canonical_name
+                - action
+            properties:
+                canonical_name:
+                    type: string
+                    minLength: 1
+                action:
+                    type: string
+                    minLength: 1
+                target:
+                    type:
+                        - string
+                        - "null"
+                location:
+                    type:
+                        - string
+                        - "null"
+                core_conditions:
+                    type:
+                        - string
+                        - "null"
+                source_document_id:
+                    type:
+                        - string
+                        - "null"
+                    format: uuid
+                    description: Optional document reference validated against the local reference replica (`422 unknown-reference` if missing).
+                aliases:
+                    type: array
+                    items:
+                        type: string
+
+        UpdateViolationRequest:
+            type: object
+            properties:
+                canonical_name:
+                    type: string
+                    minLength: 1
+                action:
+                    type: string
+                    minLength: 1
+                target:
+                    type:
+                        - string
+                        - "null"
+                location:
+                    type:
+                        - string
+                        - "null"
+                core_conditions:
+                    type:
+                        - string
+                        - "null"
+                aliases:
+                    type: array
+                    items:
+                        type: string
+
+        ViolationListResponse:
+            type: object
+            required:
+                - data
+                - pagination
+                - links
+            properties:
+                data:
+                    type: array
+                    items:
+                        anyOf:
+                            - $ref: "#/components/schemas/TrafficViolation"
+                            - $ref: "#/components/schemas/TrafficViolationSparse"
+                pagination:
+                    $ref: "../../common.yaml#/components/schemas/PaginationMeta"
+                links:
+                    $ref: "../../common.yaml#/components/schemas/PaginationLinks"
+
+        PointDeductionApplicability:
+            type: string
+            enum:
+                - APPLIES
+                - NOT_APPLICABLE
+                - UNKNOWN
+
+        SanctionEffect:
+            type: object
+            required:
+                - effect_type
+            properties:
+                effect_type:
+                    type: string
+                    enum:
+                        - LICENSE_SUSPENSION
+                        - LICENSE_POINT_DEDUCTION
+                        - VEHICLE_CONFISCATION
+                        - OTHER
+                duration_min_months:
+                    type:
+                        - integer
+                        - "null"
+                    minimum: 0
+                    description: Minimum suspension duration in whole months.
+                duration_max_months:
+                    type:
+                        - integer
+                        - "null"
+                    minimum: 0
+                    description: Maximum suspension duration in whole months (must satisfy `duration_min_months <= duration_max_months`).
+                details:
+                    type:
+                        - string
+                        - "null"
+
+        Sanction:
+            type: object
+            description: Structured sanction model. Must satisfy `fine_min <= fine_max` (violating this invariant returns `422` with problem type `https://api.soanluat.local/problems/inconsistent-sanction`).
+            required:
+                - fine_min
+                - fine_max
+                - currency
+                - point_deduction_applicability
+                - additional_sanctions
+                - remedial_measures
+            properties:
+                fine_min:
+                    type: integer
+                    minimum: 0
+                    description: Lower bound of monetary fine in minor/standard currency units (must satisfy `fine_min <= fine_max`).
+                fine_max:
+                    type: integer
+                    minimum: 0
+                    description: Upper bound of monetary fine (must satisfy `fine_min <= fine_max`).
+                currency:
+                    type: string
+                    default: VND
+                point_deduction_applicability:
+                    $ref: "#/components/schemas/PointDeductionApplicability"
+                points_deducted:
+                    type:
+                        - integer
+                        - "null"
+                    minimum: 1
+                    maximum: 12
+                    description: Driver license points deducted (1-12 when `APPLIES`; must be `null` when `NOT_APPLICABLE`).
+                additional_sanctions:
+                    type: array
+                    items:
+                        $ref: "#/components/schemas/SanctionEffect"
+                remedial_measures:
+                    type: array
+                    items:
+                        type: string
+
+        SanctionSemanticDiff:
+            type: object
+            description: Structured semantic comparison between two consecutive ViolationRules in the same RuleLineage.
+            required:
+                - fine_min_before
+                - fine_min_after
+                - fine_max_before
+                - fine_max_after
+                - points_before
+                - points_after
+                - delta_percent
+                - added_effects
+                - removed_effects
+            properties:
+                fine_min_before:
+                    type:
+                        - integer
+                        - "null"
+                    minimum: 0
+                    description: Prior rule lower fine bound.
+                fine_min_after:
+                    type:
+                        - integer
+                        - "null"
+                    minimum: 0
+                    description: New rule lower fine bound.
+                fine_max_before:
+                    type:
+                        - integer
+                        - "null"
+                    minimum: 0
+                    description: Prior rule upper fine bound.
+                fine_max_after:
+                    type:
+                        - integer
+                        - "null"
+                    minimum: 0
+                    description: New rule upper fine bound.
+                points_before:
+                    type:
+                        - integer
+                        - "null"
+                    minimum: 0
+                    maximum: 12
+                    description: Driver license points deducted under the prior rule (`null` when not applicable or unknown).
+                points_after:
+                    type:
+                        - integer
+                        - "null"
+                    minimum: 0
+                    maximum: 12
+                    description: Driver license points deducted under the new rule (`null` when not applicable or unknown).
+                delta_percent:
+                    type:
+                        - number
+                        - "null"
+                    description: Signed percentage change between prior and new midpoint monetary fine.
+                added_effects:
+                    type: array
+                    description: Additional sanction effects introduced by the new rule.
+                    items:
+                        $ref: "#/components/schemas/SanctionEffect"
+                removed_effects:
+                    type: array
+                    description: Additional sanction effects removed compared to the prior rule.
+                    items:
+                        $ref: "#/components/schemas/SanctionEffect"
+
+        RuleLineage:
+            type: object
+            required:
+                - id
+                - violation_id
+                - subject_context
+                - vehicle_type
+            properties:
+                id:
+                    type: string
+                    format: uuid
+                violation_id:
+                    type: string
+                    format: uuid
+                subject_context:
+                    type: string
+                vehicle_type:
+                    type: string
+
+        ViolationRule:
+            type: object
+            required:
+                - id
+                - lineage_id
+                - document_id
+                - provision_id
+                - effective_from
+                - status
+                - sanction
+            properties:
+                id:
+                    type: string
+                    format: uuid
+                lineage_id:
+                    type: string
+                    format: uuid
+                document_id:
+                    type: string
+                    format: uuid
+                provision_id:
+                    type: string
+                    format: uuid
+                effective_from:
+                    type: string
+                    format: date
+                effective_to:
+                    type:
+                        - string
+                        - "null"
+                    format: date
+                status:
+                    type: string
+                    enum:
+                        - ACTIVE
+                        - SUPERSEDED
+                        - REPEALED
+                        - NOT_YET_EFFECTIVE
+                sanction:
+                    $ref: "#/components/schemas/Sanction"
+
+        CreateViolationRuleRequest:
+            type: object
+            required:
+                - lineage_id
+                - document_id
+                - provision_id
+                - effective_from
+                - sanction
+            properties:
+                lineage_id:
+                    type: string
+                    format: uuid
+                document_id:
+                    type: string
+                    format: uuid
+                provision_id:
+                    type: string
+                    format: uuid
+                effective_from:
+                    type: string
+                    format: date
+                effective_to:
+                    type:
+                        - string
+                        - "null"
+                    format: date
+                sanction:
+                    $ref: "#/components/schemas/Sanction"
+
+        ViolationDetail:
+            type: object
+            required:
+                - violation
+                - lineages
+            properties:
+                violation:
+                    $ref: "#/components/schemas/TrafficViolation"
+                lineages:
+                    type: array
+                    items:
+                        $ref: "#/components/schemas/RuleLineage"
+
+        ViolationRulesAsOfResponse:
+            type: object
+            required:
+                - violation_id
+                - canonical_name
+                - as_of
+                - lineages
+            properties:
+                violation_id:
+                    type: string
+                    format: uuid
+                canonical_name:
+                    type: string
+                as_of:
+                    type: string
+                    format: date
+                lineages:
+                    type: array
+                    items:
+                        type: object
+                        required:
+                            - lineage
+                            - applicable_rule
+                        properties:
+                            lineage:
+                                $ref: "#/components/schemas/RuleLineage"
+                            applicable_rule:
+                                oneOf:
+                                    - $ref: "#/components/schemas/ViolationRule"
+                                    - type: "null"
+
+        ViolationHistoryResponse:
+            type: object
+            required:
+                - violation_id
+                - canonical_name
+                - timelines
+            properties:
+                violation_id:
+                    type: string
+                    format: uuid
+                canonical_name:
+                    type: string
+                timelines:
+                    type: array
+                    items:
+                        type: object
+                        required:
+                            - lineage
+                            - rules
+                            - change_events
+                        properties:
+                            lineage:
+                                $ref: "#/components/schemas/RuleLineage"
+                            rules:
+                                type: array
+                                items:
+                                    $ref: "#/components/schemas/ViolationRule"
+                            change_events:
+                                type: array
+                                items:
+                                    type: object
+                                    required:
+                                        - id
+                                        - change_type
+                                        - effective_date
+                                        - semantic_diff
+                                    properties:
+                                        id:
+                                            type: string
+                                            format: uuid
+                                        from_rule_id:
+                                            type:
+                                                - string
+                                                - "null"
+                                            format: uuid
+                                        to_rule_id:
+                                            type:
+                                                - string
+                                                - "null"
+                                            format: uuid
+                                        change_type:
+                                            type: string
+                                        effective_date:
+                                            type: string
+                                            format: date
+                                        semantic_diff:
+                                            $ref: "#/components/schemas/SanctionSemanticDiff"

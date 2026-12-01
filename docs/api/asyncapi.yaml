@@ -1,0 +1,877 @@
+asyncapi: 3.0.0
+info:
+    title: Soạn Luật Studio Event Contracts — Cloudflare Queues
+    version: 3.1.0
+    description: |
+        Asynchronous event-driven contract specification (AsyncAPI 3.0) for inter-service choreography
+        across `identity-workspace-service`, `drafting-catalog-service`, `knowledge-graph-service`,
+        and `legal-analysis-service` running on **Cloudflare Workers + Cloudflare D1 + Cloudflare Queues**.
+
+        ## Messaging Infrastructure (Cloudflare Queues)
+        - **Transport**: Cloudflare Queues with dedicated per-consumer durable queues and native Dead-Letter Queues (`<queue>-dlq`).
+        - **Fan-out Pattern**: Because each Cloudflare Queue delivers to one consumer Worker, domain events are dispatched
+          from the producer's D1 **Transactional Outbox** (`outbox_events`) to every subscribed consumer queue via
+          Cloudflare Queue Producer bindings (`env.<QUEUE_BINDING>.send(...)`), using `event_type` as the logical routing key.
+        - **Consumer Queues & DLQs**:
+            - `soanluat-identity-events` → DLQ `soanluat-identity-events-dlq` (`max_retries: 3`, `max_batch_size: 10`)
+            - `soanluat-drafting-events` → DLQ `soanluat-drafting-events-dlq` (`max_retries: 3`, `max_batch_size: 10`)
+            - `soanluat-graph-events` → DLQ `soanluat-graph-events-dlq` (`max_retries: 3`, `max_batch_size: 10`)
+            - `soanluat-analysis-events` → DLQ `soanluat-analysis-events-dlq` (`max_retries: 3`, `max_batch_size: 10`)
+            - `soanluat-audit-observability` → DLQ `soanluat-audit-observability-dlq` (`max_retries: 3`, `max_batch_size: 20`)
+
+        ## Delivery & Reliability Guarantees
+        - **Transactional Outbox (Producers)**: Every producer writes its state mutation AND an `outbox_events` row
+          atomically inside its own Cloudflare D1 database batch (`DB.batch([...])`), eliminating dual-write drift.
+        - **At-Least-Once Delivery**: Cloudflare Queues guarantees at-least-once delivery with configurable retry backoff
+          (`retry_delay` escalating `1s -> 5s -> 15s`) before routing poison messages to `<queue>-dlq`.
+        - **Idempotent Inbox (Consumers)**: Every consumer records `event_id` (UUIDv7) in a local D1 table
+          `processed_events(event_id TEXT PRIMARY KEY, processed_at TEXT NOT NULL)` before applying side effects,
+          safely discarding duplicate deliveries.
+    contact:
+        name: Soạn Luật Studio Platform Team
+        email: team@soanluat.local
+    license:
+        name: MIT
+
+defaultContentType: application/json
+
+servers:
+    cloudflareQueuesLocal:
+        host: localhost:8787
+        protocol: cloudflare-queues
+        description: Local Wrangler Cloudflare Queues emulator for development and integration testing.
+    cloudflareQueuesProduction:
+        host: queues.cloudflare.com
+        protocol: cloudflare-queues
+        description: Managed Cloudflare Queues production bindings across Worker services.
+
+channels:
+    workspace.created:
+        address: workspace.created
+        description: |
+            Published by `identity-workspace-service` when a workspace is created (especially with `seed_sample: true`).
+            Fan-out queues: `soanluat-drafting-events` (DLQ: `soanluat-drafting-events-dlq`),
+            `soanluat-graph-events` (DLQ: `soanluat-graph-events-dlq`).
+        messages:
+            WorkspaceCreatedEvent:
+                $ref: "#/components/messages/WorkspaceCreatedEvent"
+
+    workspace.deleted:
+        address: workspace.deleted
+        description: |
+            Published by `identity-workspace-service` when a workspace enters `status: DELETING` (via `DELETE /api/v1/workspaces/{id}`
+            or compensation of a `FAILED` workspace).
+            Fan-out queues: `soanluat-drafting-events`, `soanluat-graph-events`, `soanluat-analysis-events` (each with `<queue>-dlq`).
+        messages:
+            WorkspaceDeletedEvent:
+                $ref: "#/components/messages/WorkspaceDeletedEvent"
+
+    workspace.seed_completed:
+        address: workspace.seed_completed
+        description: |
+            Published by `drafting-catalog-service` and `knowledge-graph-service` after attempting sample corpus seeding.
+            Consumer queue: `soanluat-identity-events` (DLQ: `soanluat-identity-events-dlq`).
+        messages:
+            WorkspaceSeedCompletedEvent:
+                $ref: "#/components/messages/WorkspaceSeedCompletedEvent"
+
+    workspace.cleanup_completed:
+        address: workspace.cleanup_completed
+        description: |
+            Published by `drafting-catalog-service`, `knowledge-graph-service`, and `legal-analysis-service` once all
+            records for a deleting workspace are purged from their D1 database.
+            Consumer queue: `soanluat-identity-events` (DLQ: `soanluat-identity-events-dlq`).
+        messages:
+            WorkspaceCleanupCompletedEvent:
+                $ref: "#/components/messages/WorkspaceCleanupCompletedEvent"
+
+    document.created:
+        address: document.created
+        description: |
+            Published by `drafting-catalog-service` when a new legal document or draft is persisted in `DRAFTING_DB`.
+            Fan-out queues: `soanluat-graph-events`, `soanluat-analysis-events`.
+        messages:
+            DocumentCreatedEvent:
+                $ref: "#/components/messages/DocumentCreatedEvent"
+
+    document.updated:
+        address: document.updated
+        description: |
+            Published by `drafting-catalog-service` when document metadata, status, or effective dates change.
+            Fan-out queues: `soanluat-graph-events`, `soanluat-analysis-events`.
+        messages:
+            DocumentUpdatedEvent:
+                $ref: "#/components/messages/DocumentUpdatedEvent"
+
+    document.deleted:
+        address: document.deleted
+        description: |
+            Published by `drafting-catalog-service` when a document is deleted from `DRAFTING_DB`.
+            Fan-out queues: `soanluat-graph-events`, `soanluat-analysis-events`.
+        messages:
+            DocumentDeletedEvent:
+                $ref: "#/components/messages/DocumentDeletedEvent"
+
+    provision.mutated:
+        address: provision.mutated
+        description: |
+            Published by `drafting-catalog-service` when a provision is created, updated, or deleted.
+            Fan-out queues: `soanluat-graph-events`, `soanluat-analysis-events`.
+        messages:
+            ProvisionMutatedEvent:
+                $ref: "#/components/messages/ProvisionMutatedEvent"
+
+    graph.relation_changed:
+        address: graph.relation_changed
+        description: |
+            Published by `knowledge-graph-service` when a document relation or provision relation is upserted or deleted.
+            Consumer queue: `soanluat-analysis-events` (DLQ: `soanluat-analysis-events-dlq`).
+        messages:
+            GraphRelationChangedEvent:
+                $ref: "#/components/messages/GraphRelationChangedEvent"
+
+    sanction.changed:
+        address: sanction.changed
+        description: |
+            Published by `knowledge-graph-service` when a violation rule, sanction, or sanction change edge is mutated.
+            Consumer queue: `soanluat-analysis-events` (DLQ: `soanluat-analysis-events-dlq`).
+        messages:
+            SanctionChangedEvent:
+                $ref: "#/components/messages/SanctionChangedEvent"
+
+    audit.completed:
+        address: audit.completed
+        description: |
+            Published by `legal-analysis-service` after persisting an `AuditRunReport` (both `MANUAL` and `EVENT` triggers).
+            Consumer queue: `soanluat-audit-observability` (DLQ: `soanluat-audit-observability-dlq`).
+        messages:
+            AuditCompletedEvent:
+                $ref: "#/components/messages/AuditCompletedEvent"
+
+operations:
+    publishWorkspaceCreated:
+        action: send
+        channel:
+            $ref: "#/channels/workspace.created"
+        summary: identity-workspace-service publishes workspace.created via transactional outbox.
+        messages:
+            - $ref: "#/channels/workspace.created/messages/WorkspaceCreatedEvent"
+
+    consumeWorkspaceCreatedDrafting:
+        action: receive
+        channel:
+            $ref: "#/channels/workspace.created"
+        summary: drafting-catalog-service consumes from `soanluat-drafting-events` (DLQ `soanluat-drafting-events-dlq`).
+        description: Checks inbox `processed_events(event_id)`; if `seed_sample` is true, deterministically seeds 5 sample traffic law documents and provisions into `DRAFTING_DB`, then emits `workspace.seed_completed`.
+        messages:
+            - $ref: "#/channels/workspace.created/messages/WorkspaceCreatedEvent"
+
+    consumeWorkspaceCreatedGraph:
+        action: receive
+        channel:
+            $ref: "#/channels/workspace.created"
+        summary: knowledge-graph-service consumes from `soanluat-graph-events` (DLQ `soanluat-graph-events-dlq`).
+        description: Checks inbox `processed_events(event_id)`; if `seed_sample` is true, seeds local reference replica, relations, violations, rule lineages, and sanctions into `GRAPH_DB`, then emits `workspace.seed_completed`.
+        messages:
+            - $ref: "#/channels/workspace.created/messages/WorkspaceCreatedEvent"
+
+    publishWorkspaceDeleted:
+        action: send
+        channel:
+            $ref: "#/channels/workspace.deleted"
+        summary: identity-workspace-service publishes workspace.deleted when Saga enters DELETING.
+        messages:
+            - $ref: "#/channels/workspace.deleted/messages/WorkspaceDeletedEvent"
+
+    consumeWorkspaceDeletedAllServices:
+        action: receive
+        channel:
+            $ref: "#/channels/workspace.deleted"
+        summary: drafting-catalog, knowledge-graph, and legal-analysis consume from their respective queues.
+        description: Each service purges all D1 rows matching `workspace_id` idempotently and emits `workspace.cleanup_completed`.
+        messages:
+            - $ref: "#/channels/workspace.deleted/messages/WorkspaceDeletedEvent"
+
+    publishWorkspaceSeedCompleted:
+        action: send
+        channel:
+            $ref: "#/channels/workspace.seed_completed"
+        summary: drafting-catalog-service and knowledge-graph-service report Saga seed completion or failure.
+        messages:
+            - $ref: "#/channels/workspace.seed_completed/messages/WorkspaceSeedCompletedEvent"
+
+    consumeWorkspaceSeedCompletedIdentity:
+        action: receive
+        channel:
+            $ref: "#/channels/workspace.seed_completed"
+        summary: identity-workspace-service consumes from `soanluat-identity-events` (DLQ `soanluat-identity-events-dlq`).
+        description: Updates `workspace.provisioning[service_name]`. Transitions workspace to `READY` once all services report `DONE`, or to `FAILED` on any failure so compensation via `DELETE` can run.
+        messages:
+            - $ref: "#/channels/workspace.seed_completed/messages/WorkspaceSeedCompletedEvent"
+
+    publishWorkspaceCleanupCompleted:
+        action: send
+        channel:
+            $ref: "#/channels/workspace.cleanup_completed"
+        summary: Downstream services report completion of asynchronous workspace data purge.
+        messages:
+            - $ref: "#/channels/workspace.cleanup_completed/messages/WorkspaceCleanupCompletedEvent"
+
+    consumeWorkspaceCleanupCompletedIdentity:
+        action: receive
+        channel:
+            $ref: "#/channels/workspace.cleanup_completed"
+        summary: identity-workspace-service consumes from `soanluat-identity-events` (DLQ `soanluat-identity-events-dlq`).
+        description: Tracks per-service cleanup acknowledgments; once drafting, graph, and analysis all confirm `DONE`, deletes the workspace record from `IDENTITY_DB` so subsequent `GET` requests return `404`.
+        messages:
+            - $ref: "#/channels/workspace.cleanup_completed/messages/WorkspaceCleanupCompletedEvent"
+
+    publishDocumentCreated:
+        action: send
+        channel:
+            $ref: "#/channels/document.created"
+        summary: drafting-catalog-service publishes document.created via transactional outbox.
+        messages:
+            - $ref: "#/channels/document.created/messages/DocumentCreatedEvent"
+
+    consumeDocumentCreatedGraphAndAnalysis:
+        action: receive
+        channel:
+            $ref: "#/channels/document.created"
+        summary: knowledge-graph-service updates local reference replica; legal-analysis-service updates audit summary cache.
+        description: "knowledge-graph-service inserts (document_id, workspace_id, status) into its local reference replica in GRAPH_DB; legal-analysis-service triggers an EVENT audit run and refreshes workspace audit cache."
+        messages:
+            - $ref: "#/channels/document.created/messages/DocumentCreatedEvent"
+
+    publishDocumentUpdated:
+        action: send
+        channel:
+            $ref: "#/channels/document.updated"
+        summary: drafting-catalog-service publishes document.updated on metadata or lifecycle changes.
+        messages:
+            - $ref: "#/channels/document.updated/messages/DocumentUpdatedEvent"
+
+    consumeDocumentUpdatedGraphAndAnalysis:
+        action: receive
+        channel:
+            $ref: "#/channels/document.updated"
+        summary: knowledge-graph-service updates local replica status; legal-analysis-service re-audits document.
+        description: "knowledge-graph-service syncs document status and document_number in its local replica; legal-analysis-service runs an asynchronous EVENT audit, updates cached summary, and emits audit.completed."
+        messages:
+            - $ref: "#/channels/document.updated/messages/DocumentUpdatedEvent"
+
+    publishDocumentDeleted:
+        action: send
+        channel:
+            $ref: "#/channels/document.deleted"
+        summary: drafting-catalog-service publishes document.deleted after removing document from DRAFTING_DB.
+        messages:
+            - $ref: "#/channels/document.deleted/messages/DocumentDeletedEvent"
+
+    consumeDocumentDeletedGraphAndAnalysis:
+        action: receive
+        channel:
+            $ref: "#/channels/document.deleted"
+        summary: knowledge-graph-service removes replica and orphaned edges; legal-analysis-service invalidates summary cache.
+        description: "knowledge-graph-service deletes replica rows, document/provision relations, sanction edges, and violation rules linked to document_id, then emits graph.relation_changed. legal-analysis-service invalidates cached reports and treats any in-flight missing references as completeness PARTIAL."
+        messages:
+            - $ref: "#/channels/document.deleted/messages/DocumentDeletedEvent"
+
+    publishProvisionMutated:
+        action: send
+        channel:
+            $ref: "#/channels/provision.mutated"
+        summary: drafting-catalog-service publishes provision.mutated on CREATED, UPDATED, or DELETED.
+        messages:
+            - $ref: "#/channels/provision.mutated/messages/ProvisionMutatedEvent"
+
+    consumeProvisionMutatedGraphAndAnalysis:
+        action: receive
+        channel:
+            $ref: "#/channels/provision.mutated"
+        summary: knowledge-graph-service updates local provision replica; legal-analysis-service re-audits parent document.
+        description: "knowledge-graph-service inserts, updates, or deletes provision_id in its local replica (and cleans orphaned provision relations on DELETED); legal-analysis-service re-evaluates all 16 rules for document_id and emits audit.completed."
+        messages:
+            - $ref: "#/channels/provision.mutated/messages/ProvisionMutatedEvent"
+
+    publishGraphRelationChanged:
+        action: send
+        channel:
+            $ref: "#/channels/graph.relation_changed"
+        summary: knowledge-graph-service publishes graph.relation_changed on relation upsert/delete.
+        messages:
+            - $ref: "#/channels/graph.relation_changed/messages/GraphRelationChangedEvent"
+
+    consumeGraphRelationChangedAnalysis:
+        action: receive
+        channel:
+            $ref: "#/channels/graph.relation_changed"
+        summary: legal-analysis-service consumes from `soanluat-analysis-events` (DLQ `soanluat-analysis-events-dlq`).
+        description: Re-runs cross-document temporal and reference rules for affected documents and updates `workspace_audit_cache` in `ANALYSIS_DB`.
+        messages:
+            - $ref: "#/channels/graph.relation_changed/messages/GraphRelationChangedEvent"
+
+    publishSanctionChanged:
+        action: send
+        channel:
+            $ref: "#/channels/sanction.changed"
+        summary: knowledge-graph-service publishes sanction.changed on violation rule or sanction edge mutations.
+        messages:
+            - $ref: "#/channels/sanction.changed/messages/SanctionChangedEvent"
+
+    consumeSanctionChangedAnalysis:
+        action: receive
+        channel:
+            $ref: "#/channels/sanction.changed"
+        summary: legal-analysis-service consumes from `soanluat-analysis-events` (DLQ `soanluat-analysis-events-dlq`).
+        description: Re-runs sanction conflict rules (`SANC_*`) for affected documents and refreshes workspace audit summary cache.
+        messages:
+            - $ref: "#/channels/sanction.changed/messages/SanctionChangedEvent"
+
+    publishAuditCompleted:
+        action: send
+        channel:
+            $ref: "#/channels/audit.completed"
+        summary: legal-analysis-service publishes audit.completed after persisting an AuditRunReport.
+        messages:
+            - $ref: "#/channels/audit.completed/messages/AuditCompletedEvent"
+
+    consumeAuditCompletedObservability:
+        action: receive
+        channel:
+            $ref: "#/channels/audit.completed"
+        summary: Observability / notification consumer on `soanluat-audit-observability` (DLQ `soanluat-audit-observability-dlq`).
+        description: Records structured audit telemetry, updates workspace health dashboards, and flags critical `ERROR` regressions.
+        messages:
+            - $ref: "#/channels/audit.completed/messages/AuditCompletedEvent"
+
+components:
+    messages:
+        WorkspaceCreatedEvent:
+            name: WorkspaceCreatedEvent
+            title: Workspace Created Event
+            summary: Emitted when a workspace is created; triggers asynchronous seeding when `seed_sample=true`.
+            contentType: application/json
+            payload:
+                allOf:
+                    - $ref: "#/components/schemas/EventEnvelopeBase"
+                    - type: object
+                      required:
+                          - event_type
+                          - data
+                      properties:
+                          event_type:
+                              const: workspace.created
+                          data:
+                              type: object
+                              required:
+                                  - owner_user_id
+                                  - name
+                                  - seed_sample
+                                  - expected_seed_services
+                              properties:
+                                  owner_user_id:
+                                      type: string
+                                      format: uuid
+                                  name:
+                                      type: string
+                                  domain:
+                                      type:
+                                          - string
+                                          - "null"
+                                  seed_sample:
+                                      type: boolean
+                                  expected_seed_services:
+                                      type: array
+                                      items:
+                                          type: string
+
+        WorkspaceDeletedEvent:
+            name: WorkspaceDeletedEvent
+            title: Workspace Deleted Event
+            summary: Initiates asynchronous workspace data cleanup across all bounded-context D1 databases.
+            contentType: application/json
+            payload:
+                allOf:
+                    - $ref: "#/components/schemas/EventEnvelopeBase"
+                    - type: object
+                      required:
+                          - event_type
+                          - data
+                      properties:
+                          event_type:
+                              const: workspace.deleted
+                          data:
+                              type: object
+                              required:
+                                  - initiated_by
+                                  - reason
+                                  - expected_cleanup_services
+                              properties:
+                                  initiated_by:
+                                      type: string
+                                      format: uuid
+                                  reason:
+                                      type: string
+                                      enum:
+                                          - USER_REQUESTED
+                                          - SAGA_COMPENSATION
+                                  expected_cleanup_services:
+                                      type: array
+                                      items:
+                                          type: string
+
+        WorkspaceSeedCompletedEvent:
+            name: WorkspaceSeedCompletedEvent
+            title: Workspace Seed Completed Event
+            summary: Downstream Saga acknowledgment reporting seed success (`DONE`) or failure (`FAILED`).
+            contentType: application/json
+            payload:
+                allOf:
+                    - $ref: "#/components/schemas/EventEnvelopeBase"
+                    - type: object
+                      required:
+                          - event_type
+                          - data
+                      properties:
+                          event_type:
+                              const: workspace.seed_completed
+                          data:
+                              type: object
+                              required:
+                                  - service_name
+                                  - status
+                                  - seeded_records_count
+                              properties:
+                                  service_name:
+                                      type: string
+                                      enum:
+                                          - drafting-catalog-service
+                                          - knowledge-graph-service
+                                  status:
+                                      type: string
+                                      enum:
+                                          - DONE
+                                          - FAILED
+                                  seeded_records_count:
+                                      type: integer
+                                      minimum: 0
+                                  error_detail:
+                                      type:
+                                          - string
+                                          - "null"
+
+        WorkspaceCleanupCompletedEvent:
+            name: WorkspaceCleanupCompletedEvent
+            title: Workspace Cleanup Completed Event
+            summary: Downstream Saga acknowledgment reporting completion of workspace purge in its D1 database.
+            contentType: application/json
+            payload:
+                allOf:
+                    - $ref: "#/components/schemas/EventEnvelopeBase"
+                    - type: object
+                      required:
+                          - event_type
+                          - data
+                      properties:
+                          event_type:
+                              const: workspace.cleanup_completed
+                          data:
+                              type: object
+                              required:
+                                  - service_name
+                                  - status
+                                  - purged_records_count
+                              properties:
+                                  service_name:
+                                      type: string
+                                      enum:
+                                          - drafting-catalog-service
+                                          - knowledge-graph-service
+                                          - legal-analysis-service
+                                  status:
+                                      type: string
+                                      enum:
+                                          - DONE
+                                          - FAILED
+                                  purged_records_count:
+                                      type: integer
+                                      minimum: 0
+                                  error_detail:
+                                      type:
+                                          - string
+                                          - "null"
+
+        DocumentCreatedEvent:
+            name: DocumentCreatedEvent
+            title: Document Created Event
+            summary: Emitted when a legal document or draft is created in `DRAFTING_DB`.
+            contentType: application/json
+            payload:
+                allOf:
+                    - $ref: "#/components/schemas/EventEnvelopeBase"
+                    - type: object
+                      required:
+                          - event_type
+                          - data
+                      properties:
+                          event_type:
+                              const: document.created
+                          data:
+                              type: object
+                              required:
+                                  - document_id
+                                  - document_number
+                                  - document_type
+                                  - status
+                                  - etag_version
+                              properties:
+                                  document_id:
+                                      type: string
+                                      format: uuid
+                                  document_number:
+                                      type: string
+                                  document_type:
+                                      type: string
+                                      enum:
+                                          - LAW
+                                          - DECREE
+                                          - CIRCULAR
+                                          - RESOLUTION
+                                          - DRAFT
+                                  status:
+                                      type: string
+                                      enum:
+                                          - DRAFT
+                                          - ACTIVE
+                                          - AMENDED
+                                          - REPLACED
+                                          - REPEALED
+                                  etag_version:
+                                      type: integer
+                                      minimum: 1
+
+        DocumentUpdatedEvent:
+            name: DocumentUpdatedEvent
+            title: Document Updated Event
+            summary: Emitted when document metadata, status, or effective dates are modified.
+            contentType: application/json
+            payload:
+                allOf:
+                    - $ref: "#/components/schemas/EventEnvelopeBase"
+                    - type: object
+                      required:
+                          - event_type
+                          - data
+                      properties:
+                          event_type:
+                              const: document.updated
+                          data:
+                              type: object
+                              required:
+                                  - document_id
+                                  - document_number
+                                  - status
+                                  - etag_version
+                                  - changed_fields
+                              properties:
+                                  document_id:
+                                      type: string
+                                      format: uuid
+                                  document_number:
+                                      type: string
+                                  status:
+                                      type: string
+                                      enum:
+                                          - DRAFT
+                                          - ACTIVE
+                                          - AMENDED
+                                          - REPLACED
+                                          - REPEALED
+                                  etag_version:
+                                      type: integer
+                                      minimum: 1
+                                  changed_fields:
+                                      type: array
+                                      items:
+                                          type: string
+
+        DocumentDeletedEvent:
+            name: DocumentDeletedEvent
+            title: Document Deleted Event
+            summary: Emitted when a document is deleted, triggering reference replica and graph edge cleanup.
+            contentType: application/json
+            payload:
+                allOf:
+                    - $ref: "#/components/schemas/EventEnvelopeBase"
+                    - type: object
+                      required:
+                          - event_type
+                          - data
+                      properties:
+                          event_type:
+                              const: document.deleted
+                          data:
+                              type: object
+                              required:
+                                  - document_id
+                                  - deleted_provision_ids
+                              properties:
+                                  document_id:
+                                      type: string
+                                      format: uuid
+                                  deleted_provision_ids:
+                                      type: array
+                                      items:
+                                          type: string
+                                          format: uuid
+
+        ProvisionMutatedEvent:
+            name: ProvisionMutatedEvent
+            title: Provision Mutated Event
+            summary: Emitted when a provision is created, updated, or deleted inside a document.
+            contentType: application/json
+            payload:
+                allOf:
+                    - $ref: "#/components/schemas/EventEnvelopeBase"
+                    - type: object
+                      required:
+                          - event_type
+                          - data
+                      properties:
+                          event_type:
+                              const: provision.mutated
+                          data:
+                              type: object
+                              required:
+                                  - document_id
+                                  - provision_id
+                                  - operation
+                                  - level
+                                  - document_etag_version
+                              properties:
+                                  document_id:
+                                      type: string
+                                      format: uuid
+                                  provision_id:
+                                      type: string
+                                      format: uuid
+                                  operation:
+                                      type: string
+                                      enum:
+                                          - CREATED
+                                          - UPDATED
+                                          - DELETED
+                                  level:
+                                      type: string
+                                      enum:
+                                          - CHAPTER
+                                          - SECTION
+                                          - ARTICLE
+                                          - CLAUSE
+                                          - POINT
+                                  document_etag_version:
+                                      type: integer
+                                      minimum: 1
+
+        GraphRelationChangedEvent:
+            name: GraphRelationChangedEvent
+            title: Graph Relation Changed Event
+            summary: Emitted when a document relation or provision relation is upserted or deleted.
+            contentType: application/json
+            payload:
+                allOf:
+                    - $ref: "#/components/schemas/EventEnvelopeBase"
+                    - type: object
+                      required:
+                          - event_type
+                          - data
+                      properties:
+                          event_type:
+                              const: graph.relation_changed
+                          data:
+                              type: object
+                              required:
+                                  - relation_id
+                                  - relation_scope_level
+                                  - operation
+                                  - affected_document_ids
+                              properties:
+                                  relation_id:
+                                      type: string
+                                      format: uuid
+                                  relation_scope_level:
+                                      type: string
+                                      enum:
+                                          - DOCUMENT
+                                          - PROVISION
+                                  operation:
+                                      type: string
+                                      enum:
+                                          - UPSERTED
+                                          - DELETED
+                                  relation_type:
+                                      type:
+                                          - string
+                                          - "null"
+                                  affected_document_ids:
+                                      type: array
+                                      items:
+                                          type: string
+                                          format: uuid
+
+        SanctionChangedEvent:
+            name: SanctionChangedEvent
+            title: Sanction Changed Event
+            summary: Emitted when a violation rule, sanction structure, or sanction shift edge changes.
+            contentType: application/json
+            payload:
+                allOf:
+                    - $ref: "#/components/schemas/EventEnvelopeBase"
+                    - type: object
+                      required:
+                          - event_type
+                          - data
+                      properties:
+                          event_type:
+                              const: sanction.changed
+                          data:
+                              type: object
+                              required:
+                                  - entity_type
+                                  - entity_id
+                                  - operation
+                                  - affected_document_ids
+                              properties:
+                                  entity_type:
+                                      type: string
+                                      enum:
+                                          - VIOLATION_RULE
+                                          - SANCTION_EDGE
+                                  entity_id:
+                                      type: string
+                                      format: uuid
+                                  violation_id:
+                                      type:
+                                          - string
+                                          - "null"
+                                      format: uuid
+                                  operation:
+                                      type: string
+                                      enum:
+                                          - CREATED
+                                          - UPSERTED
+                                          - DELETED
+                                  affected_document_ids:
+                                      type: array
+                                      items:
+                                          type: string
+                                          format: uuid
+
+        AuditCompletedEvent:
+            name: AuditCompletedEvent
+            title: Audit Completed Event
+            summary: Emitted after `legal-analysis-service` persists an `AuditRunReport`.
+            contentType: application/json
+            payload:
+                allOf:
+                    - $ref: "#/components/schemas/EventEnvelopeBase"
+                    - type: object
+                      required:
+                          - event_type
+                          - data
+                      properties:
+                          event_type:
+                              const: audit.completed
+                          data:
+                              type: object
+                              required:
+                                  - audit_run_id
+                                  - document_id
+                                  - trigger
+                                  - score
+                                  - status
+                                  - completeness
+                                  - error_count
+                                  - warning_count
+                              properties:
+                                  audit_run_id:
+                                      type: string
+                                      format: uuid
+                                  document_id:
+                                      type: string
+                                      format: uuid
+                                  trigger:
+                                      type: string
+                                      enum:
+                                          - MANUAL
+                                          - EVENT
+                                  score:
+                                      type: integer
+                                      minimum: 0
+                                      maximum: 100
+                                  status:
+                                      type: string
+                                      enum:
+                                          - PASS
+                                          - WARNING
+                                          - FAIL
+                                  completeness:
+                                      type: string
+                                      enum:
+                                          - COMPLETE
+                                          - PARTIAL
+                                  error_count:
+                                      type: integer
+                                      minimum: 0
+                                  warning_count:
+                                      type: integer
+                                      minimum: 0
+
+    schemas:
+        EventEnvelopeBase:
+            type: object
+            description: Standard event envelope written to D1 outbox tables and dispatched over Cloudflare Queues.
+            required:
+                - event_id
+                - event_type
+                - event_version
+                - occurred_at
+                - correlation_id
+                - workspace_id
+                - producer
+                - data
+            properties:
+                event_id:
+                    type: string
+                    format: uuid
+                    description: Globally unique UUIDv7 identifier used by consumers for inbox deduplication.
+                event_type:
+                    type: string
+                    description: Canonical event name acting as the logical routing key.
+                event_version:
+                    type: string
+                    pattern: "^\\d+\\.\\d+$"
+                    description: Schema version of `data` payload (e.g., `1.0`).
+                    example: "1.0"
+                occurred_at:
+                    type: string
+                    format: date-time
+                    description: UTC RFC 3339 timestamp when the domain fact occurred.
+                correlation_id:
+                    type: string
+                    description: Distributed trace correlation ID propagated from the originating `X-Correlation-Id` header.
+                workspace_id:
+                    type: string
+                    format: uuid
+                    description: Owning workspace UUID for multi-tenant isolation.
+                producer:
+                    type: string
+                    enum:
+                        - identity-workspace-service
+                        - drafting-catalog-service
+                        - knowledge-graph-service
+                        - legal-analysis-service
+                data:
+                    type: object
+                    description: Channel-specific typed domain payload.

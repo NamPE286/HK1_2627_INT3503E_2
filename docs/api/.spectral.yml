@@ -1,0 +1,84 @@
+extends:
+    - spectral:oas
+
+rules:
+    operation-operationId: error
+    operation-description: error
+    operation-tags: error
+    openapi-tags: error
+    owner-service-required:
+        description: Every operation must declare x-owner-service.
+        severity: error
+        given: "$.paths[*][get,post,put,patch,delete]"
+        then:
+            field: x-owner-service
+            function: truthy
+    correlation-id-param-on-every-path:
+        description: Every path must declare X-Correlation-Id header parameter at path level.
+        severity: error
+        given: "$.paths[*]"
+        then:
+            field: parameters
+            function: schema
+            functionOptions:
+                schema:
+                    type: array
+                    contains:
+                        type: object
+                        properties:
+                            name:
+                                const: X-Correlation-Id
+                            in:
+                                const: header
+    response-204-no-content:
+        description: HTTP 204 responses must not declare a response body.
+        severity: error
+        given: "$.paths[*][*].responses['204']"
+        then:
+            field: content
+            function: undefined
+    response-200-has-fields:
+        description: HTTP 200 JSON responses must describe at least one schema property.
+        severity: error
+        given: "$.paths[*][*].responses['200'].content['application/json'].schema"
+        then:
+            function: schema
+            functionOptions:
+                schema:
+                    type: object
+                    required:
+                        - type
+                        - properties
+                    properties:
+                        type:
+                            const: object
+                        properties:
+                            type: object
+                            minProperties: 1
+    error-responses-problem-json:
+        description: HTTP 4xx and 5xx responses must use application/problem+json (RFC 9457).
+        severity: error
+        given: "$.paths[*][*].responses[?(@property.match(/^[45]\\d\\d$/))]"
+        then:
+            field: content['application/problem+json']
+            function: truthy
+    global-429-and-500-present:
+        description: Every operation must declare 429 and 500 error responses.
+        severity: error
+        given: "$.paths[*][get,post,put,patch,delete].responses"
+        then:
+            function: schema
+            functionOptions:
+                schema:
+                    type: object
+                    required:
+                        - "429"
+                        - "500"
+    paths-versioned-prefix:
+        description: Public API paths must be versioned under /api/v1/ or /api/v2/ (or /internal/v1/ in service specs).
+        severity: error
+        given: "$.paths.*~"
+        then:
+            function: pattern
+            functionOptions:
+                match: "^(/api/v[12]/|/internal/v1/|/healthz$|/ready$|/\\.well-known/jwks\\.json$)"

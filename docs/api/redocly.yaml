@@ -1,0 +1,15 @@
+extends:
+    - recommended
+
+plugins:
+    - ./gateway-plugin.js
+
+decorators:
+    remove-x-internal: on
+    gateway/normalize-gateway-root: on
+
+rules:
+    no-unused-components: warn
+    operation-4xx-response: error
+    no-server-example.com: off
+    security-defined: error

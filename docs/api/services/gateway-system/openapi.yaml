@@ -1,0 +1,152 @@
+openapi: 3.1.0
+info:
+    title: Soạn Luật Studio API — SOA Edition
+    version: 3.1.0
+    summary: Unified API Gateway OpenAPI 3.1 contract for Soạn Luật Studio
+    description: |
+        Contract-First OpenAPI 3.1 specification for the API Gateway (`:8080`) routing across
+        four bounded-context microservices backed by isolated Cloudflare D1 databases and
+        asynchronous Cloudflare Queues event streams.
+
+        ## Gateway Routing Table
+        Each public path prefix is routed unambiguously to a single owning service.
+        Internal endpoints (`/internal/v1/*`, marked `x-internal: true`) are NEVER exposed by the gateway.
+
+        | Path Prefix | Owning Service | Port | Notes |
+        | --- | --- | :---: | --- |
+        | `/healthz`, `/ready` | `api-gateway` | `:8080` | Edge liveness & readiness probes |
+        | `/.well-known/jwks.json`, `/api/v1/auth/*`, `/api/v1/admin/*`, `/api/v1/workspaces` | `identity-workspace-service` | `:8081` | AuthN, RBAC, Workspace Saga (note: deprecated `/api/v1/workspaces/{id}/audit-summary` proxies to `legal-analysis-service` during sunset) |
+        | `/api/v1/documents`, `/api/v2/documents` (core document, provisions, revisions) | `drafting-catalog-service` | `:8082` | Document & Provision authoring, v1/v2 evolution |
+        | `/api/v1/graph`, `/api/v1/document-relations`, `/api/v1/provision-relations`, `/api/v1/sanction-edges`, `/api/v1/violations`, `/api/v1/provisions/{id}/relations`, `/api/v1/documents/{id}/relations` | `knowledge-graph-service` | `:8083` | Knowledge graph, local reference replica, temporal `as-of` |
+        | `/api/v1/analysis/*`, `/api/v1/documents/{id}/audit`, `/api/v2/documents/{id}/audit`, `/api/v1/documents/{id}/audits`, `/api/v1/documents/{id}/impact` | `legal-analysis-service` | `:8084` | Deterministic 16-rule audit & cascading impact scope |
+
+        ## Workspace & Authentication Model
+        - Global default security requires `BearerAuth` (RS256 stateless JWT, 15-minute TTL).
+        - Public system/auth endpoints override with `security: []`.
+        - Public-readable legal catalog GET endpoints override with `security: [{}, { BearerAuth: [] }]`: omitting `X-Workspace-Id` reads the public default reference corpus; supplying `X-Workspace-Id` requires a valid Bearer JWT (`401`) and workspace membership (`403`).
+        - Outside `identity-workspace-service`, workspace scope is always passed via header `X-Workspace-Id`.
+
+        ## Versioning Policy
+        - **Major version bump (`/api/v1` → `/api/v2`)** is required for any breaking change: removing or renaming fields, changing field types or nesting structure, tightening validation rules, or altering error semantics.
+        - **Additive changes** (new optional fields, new endpoints, new enum values that clients treat gracefully) are released in-place without incrementing the major URI version.
+        - **Deprecation & Sunset**: Deprecated operations are never removed abruptly. They remain live for a **minimum 12-month (365-day) sunset window** while returning HTTP headers `Deprecation: true`, `Sunset: <HTTP-date>`, and `Link: <successor-uri>; rel="successor-version"`.
+    contact:
+        name: Soạn Luật Studio Platform Team
+        email: team@soanluat.local
+    license:
+        name: MIT
+        identifier: MIT
+servers:
+    - url: http://localhost:8080
+      description: Local API Gateway
+security:
+    - BearerAuth: []
+tags:
+    - name: System
+      description: Edge liveness, readiness, and public JWKS discovery endpoints
+    - name: Auth
+      description: Stateless JWT RS256 authentication and refresh token rotation
+    - name: Admin
+      description: System administrator endpoints (ADMIN role only)
+    - name: Workspaces
+      description: Isolated legislative project workspaces, Saga lifecycle, and membership management
+    - name: Documents
+      description: Legal document and draft lifecycle management (v1 and v2)
+    - name: Provisions
+      description: Structured Chapter/Section/Article/Clause/Point authoring and immutable revisions
+    - name: Graph
+      description: Dual-mode legal knowledge graph and idempotent relation authoring backed by local reference replicas
+    - name: Violations
+      description: Traffic violations, rule lineages, structured sanctions, and temporal as-of queries
+    - name: Analysis
+      description: Deterministic 16-rule legal logic audit and cascading impact scope analysis
+
+paths:
+    /healthz:
+        parameters:
+            - $ref: "../../common.yaml#/components/parameters/CorrelationIdHeader"
+        get:
+            tags:
+                - System
+            x-owner-service: api-gateway
+            operationId: system.healthz
+            summary: Liveness probe
+            description: Returns HTTP 200 when the API Gateway process is alive.
+            security: []
+            responses:
+                "200":
+                    description: Service is alive.
+                    headers:
+                        X-Correlation-Id:
+                            $ref: "../../common.yaml#/components/headers/CorrelationId"
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/HealthStatus"
+                "429":
+                    $ref: "../../common.yaml#/components/responses/TooManyRequests"
+                "500":
+                    $ref: "../../common.yaml#/components/responses/InternalServerError"
+
+    /ready:
+        parameters:
+            - $ref: "../../common.yaml#/components/parameters/CorrelationIdHeader"
+        get:
+            tags:
+                - System
+            x-owner-service: api-gateway
+            operationId: system.ready
+            summary: Readiness probe
+            description: Verifies downstream service reachability, Cloudflare D1 bindings, and JWKS availability before accepting traffic.
+            security: []
+            responses:
+                "200":
+                    description: Gateway and required dependencies are ready.
+                    headers:
+                        X-Correlation-Id:
+                            $ref: "../../common.yaml#/components/headers/CorrelationId"
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/ReadinessStatus"
+                "429":
+                    $ref: "../../common.yaml#/components/responses/TooManyRequests"
+                "500":
+                    $ref: "../../common.yaml#/components/responses/InternalServerError"
+                "503":
+                    $ref: "../../common.yaml#/components/responses/ServiceUnavailable"
+
+components:
+    securitySchemes:
+        BearerAuth:
+            $ref: "../../common.yaml#/components/securitySchemes/BearerAuth"
+    schemas:
+        HealthStatus:
+            type: object
+            required:
+                - status
+                - service
+                - version
+            properties:
+                status:
+                    type: string
+                    enum:
+                        - ok
+                service:
+                    type: string
+                version:
+                    type: string
+        ReadinessStatus:
+            type: object
+            required:
+                - status
+                - checks
+            properties:
+                status:
+                    type: string
+                    enum:
+                        - ready
+                checks:
+                    type: object
+                    additionalProperties:
+                        type: string

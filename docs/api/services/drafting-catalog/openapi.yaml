@@ -1,0 +1,1201 @@
+openapi: 3.1.0
+info:
+    title: Drafting & Catalog Service API
+    version: 3.1.0
+    summary: Legal Document Lifecycle, Structured Provision Tree, and Immutable Revisions (`:8082`)
+    description: |
+        Owns `DRAFTING_DB` (Cloudflare D1) storing legal documents, hierarchical provisions
+        (`CHAPTER -> SECTION -> ARTICLE -> CLAUSE -> POINT`), and append-only draft revisions.
+        Emits `document.created`, `document.updated`, `document.deleted`, and `provision.mutated`
+        to Cloudflare Queues via transactional outbox, and exposes `/internal/v1/documents/{documentId}/snapshot`
+        for internal service-to-service consumption by `legal-analysis-service`.
+    contact:
+        name: Soạn Luật Studio Platform Team
+        email: team@soanluat.local
+    license:
+        name: MIT
+        identifier: MIT
+servers:
+    - url: http://localhost:8082
+      description: Drafting & Catalog Service
+security:
+    - BearerAuth: []
+tags:
+    - name: Documents
+      description: Legal document and draft lifecycle management (v1 and v2)
+    - name: Provisions
+      description: Structured Chapter/Section/Article/Clause/Point authoring and immutable revisions
+    - name: Internal
+      description: Internal service-to-service endpoints (never routed by the API Gateway)
+
+paths:
+    /api/v1/documents:
+        parameters:
+            - $ref: "../../common.yaml#/components/parameters/CorrelationIdHeader"
+        get:
+            tags:
+                - Documents
+            x-owner-service: drafting-catalog-service
+            operationId: drafting.listDocuments
+            summary: Search and list legal documents in workspace
+            description: |
+                Supports full-text query, attribute filtering, multi-field sorting, sparse fieldsets, and cursor/offset pagination.
+                **Access control**: When `X-Workspace-Id` is omitted, reads the public default reference legal corpus without authentication.
+                When `X-Workspace-Id` is provided, a valid Bearer JWT is required (`401`) and the caller must belong to the workspace (`403`).
+            security:
+                - {}
+                - BearerAuth: []
+            parameters:
+                - $ref: "../../common.yaml#/components/parameters/WorkspaceHeader"
+                - name: q
+                  in: query
+                  description: Case-insensitive search query on `document_number` and `title`.
+                  schema:
+                      type: string
+                - name: document_type
+                  in: query
+                  description: Filter by document type.
+                  schema:
+                      $ref: "../../common.yaml#/components/schemas/DocumentType"
+                - name: status
+                  in: query
+                  description: Filter by document lifecycle status.
+                  schema:
+                      $ref: "../../common.yaml#/components/schemas/DocumentStatus"
+                - name: agency
+                  in: query
+                  description: Filter by issuing agency name.
+                  schema:
+                      type: string
+                - $ref: "../../common.yaml#/components/parameters/StrategyParam"
+                - $ref: "../../common.yaml#/components/parameters/LimitParam"
+                - $ref: "../../common.yaml#/components/parameters/CursorParam"
+                - $ref: "../../common.yaml#/components/parameters/OffsetParam"
+                - $ref: "../../common.yaml#/components/parameters/SortParam"
+                - $ref: "../../common.yaml#/components/parameters/FieldsParam"
+            responses:
+                "200":
+                    description: Paginated list of legal documents.
+                    headers:
+                        Cache-Control:
+                            $ref: "../../common.yaml#/components/headers/CacheControl"
+                        X-Correlation-Id:
+                            $ref: "../../common.yaml#/components/headers/CorrelationId"
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/DocumentListResponse"
+                "400":
+                    $ref: "../../common.yaml#/components/responses/BadRequest"
+                "401":
+                    $ref: "../../common.yaml#/components/responses/Unauthorized"
+                "403":
+                    $ref: "../../common.yaml#/components/responses/Forbidden"
+                "429":
+                    $ref: "../../common.yaml#/components/responses/TooManyRequests"
+                "500":
+                    $ref: "../../common.yaml#/components/responses/InternalServerError"
+        post:
+            tags:
+                - Documents
+            x-owner-service: drafting-catalog-service
+            operationId: drafting.createDocument
+            summary: Create a legal document or draft
+            description: Creates a new legal document inside the workspace and publishes `document.created` via transactional outbox to Cloudflare Queues.
+            parameters:
+                - $ref: "../../common.yaml#/components/parameters/WorkspaceHeaderRequired"
+                - $ref: "../../common.yaml#/components/parameters/IdempotencyKeyHeader"
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema:
+                            $ref: "#/components/schemas/CreateDocumentRequest"
+            responses:
+                "201":
+                    description: Document created.
+                    headers:
+                        Location:
+                            $ref: "../../common.yaml#/components/headers/Location"
+                        ETag:
+                            $ref: "../../common.yaml#/components/headers/ETag"
+                        X-Correlation-Id:
+                            $ref: "../../common.yaml#/components/headers/CorrelationId"
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/DocumentV1"
+                "400":
+                    $ref: "../../common.yaml#/components/responses/BadRequest"
+                "401":
+                    $ref: "../../common.yaml#/components/responses/Unauthorized"
+                "403":
+                    $ref: "../../common.yaml#/components/responses/Forbidden"
+                "409":
+                    $ref: "../../common.yaml#/components/responses/Conflict"
+                "429":
+                    $ref: "../../common.yaml#/components/responses/TooManyRequests"
+                "500":
+                    $ref: "../../common.yaml#/components/responses/InternalServerError"
+
+    /api/v1/documents/{documentId}:
+        parameters:
+            - $ref: "../../common.yaml#/components/parameters/CorrelationIdHeader"
+            - $ref: "../../common.yaml#/components/parameters/DocumentIdPath"
+            - $ref: "../../common.yaml#/components/parameters/WorkspaceHeader"
+        get:
+            tags:
+                - Documents
+            x-owner-service: drafting-catalog-service
+            operationId: drafting.getDocumentV1
+            deprecated: true
+            summary: Get document details (v1 flat schema — deprecated)
+            description: |
+                Returns flat lifecycle fields and a flat provisions array. Deprecated in favor of
+                `GET /api/v2/documents/{documentId}` which returns structured `lifecycle` and `provision_tree`.
+                **Access control**: When `X-Workspace-Id` is omitted, reads the public default reference legal corpus without authentication.
+                When `X-Workspace-Id` is provided, a valid Bearer JWT is required (`401`) and the caller must belong to the workspace (`403`).
+            security:
+                - {}
+                - BearerAuth: []
+            parameters:
+                - $ref: "../../common.yaml#/components/parameters/IfNoneMatchHeader"
+            responses:
+                "200":
+                    description: Document details in v1 format.
+                    headers:
+                        ETag:
+                            $ref: "../../common.yaml#/components/headers/ETag"
+                        Cache-Control:
+                            $ref: "../../common.yaml#/components/headers/CacheControl"
+                        Deprecation:
+                            $ref: "../../common.yaml#/components/headers/Deprecation"
+                        Sunset:
+                            $ref: "../../common.yaml#/components/headers/Sunset"
+                        Link:
+                            $ref: "../../common.yaml#/components/headers/SuccessorLink"
+                        X-Correlation-Id:
+                            $ref: "../../common.yaml#/components/headers/CorrelationId"
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/DocumentDetailV1"
+                "304":
+                    description: Not modified since client ETag.
+                "401":
+                    $ref: "../../common.yaml#/components/responses/Unauthorized"
+                "403":
+                    $ref: "../../common.yaml#/components/responses/Forbidden"
+                "404":
+                    $ref: "../../common.yaml#/components/responses/NotFound"
+                "429":
+                    $ref: "../../common.yaml#/components/responses/TooManyRequests"
+                "500":
+                    $ref: "../../common.yaml#/components/responses/InternalServerError"
+        patch:
+            tags:
+                - Documents
+            x-owner-service: drafting-catalog-service
+            operationId: drafting.updateDocument
+            summary: Partially update document metadata
+            description: Updates metadata or effective dates with optional `If-Match` optimistic locking and emits `document.updated`.
+            parameters:
+                - $ref: "../../common.yaml#/components/parameters/IfMatchHeader"
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema:
+                            $ref: "#/components/schemas/UpdateDocumentRequest"
+            responses:
+                "200":
+                    description: Document updated.
+                    headers:
+                        ETag:
+                            $ref: "../../common.yaml#/components/headers/ETag"
+                        X-Correlation-Id:
+                            $ref: "../../common.yaml#/components/headers/CorrelationId"
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/DocumentV1"
+                "400":
+                    $ref: "../../common.yaml#/components/responses/BadRequest"
+                "401":
+                    $ref: "../../common.yaml#/components/responses/Unauthorized"
+                "403":
+                    $ref: "../../common.yaml#/components/responses/Forbidden"
+                "404":
+                    $ref: "../../common.yaml#/components/responses/NotFound"
+                "412":
+                    $ref: "../../common.yaml#/components/responses/PreconditionFailed"
+                "429":
+                    $ref: "../../common.yaml#/components/responses/TooManyRequests"
+                "500":
+                    $ref: "../../common.yaml#/components/responses/InternalServerError"
+        delete:
+            tags:
+                - Documents
+            x-owner-service: drafting-catalog-service
+            operationId: drafting.deleteDocument
+            summary: Delete a document and its provisions
+            description: Deletes the document in `DRAFTING_DB` and publishes `document.deleted` to Cloudflare Queues so `knowledge-graph-service` removes related edges asynchronously.
+            responses:
+                "204":
+                    description: Document deleted.
+                    headers:
+                        X-Correlation-Id:
+                            $ref: "../../common.yaml#/components/headers/CorrelationId"
+                "401":
+                    $ref: "../../common.yaml#/components/responses/Unauthorized"
+                "403":
+                    $ref: "../../common.yaml#/components/responses/Forbidden"
+                "404":
+                    $ref: "../../common.yaml#/components/responses/NotFound"
+                "429":
+                    $ref: "../../common.yaml#/components/responses/TooManyRequests"
+                "500":
+                    $ref: "../../common.yaml#/components/responses/InternalServerError"
+
+    /api/v2/documents/{documentId}:
+        parameters:
+            - $ref: "../../common.yaml#/components/parameters/CorrelationIdHeader"
+            - $ref: "../../common.yaml#/components/parameters/DocumentIdPath"
+            - $ref: "../../common.yaml#/components/parameters/WorkspaceHeader"
+        get:
+            tags:
+                - Documents
+            x-owner-service: drafting-catalog-service
+            operationId: drafting.getDocumentV2
+            summary: Get document details (v2 structured lifecycle and nested provision tree)
+            description: |
+                Returns document details with structured `lifecycle`, `stats`, and nested `provision_tree`.
+                **Access control**: When `X-Workspace-Id` is omitted, reads the public default reference legal corpus without authentication.
+                When `X-Workspace-Id` is provided, a valid Bearer JWT is required (`401`) and the caller must belong to the workspace (`403`).
+            security:
+                - {}
+                - BearerAuth: []
+            parameters:
+                - $ref: "../../common.yaml#/components/parameters/IfNoneMatchHeader"
+            responses:
+                "200":
+                    description: Document details in v2 format.
+                    headers:
+                        ETag:
+                            $ref: "../../common.yaml#/components/headers/ETag"
+                        Cache-Control:
+                            $ref: "../../common.yaml#/components/headers/CacheControl"
+                        X-Correlation-Id:
+                            $ref: "../../common.yaml#/components/headers/CorrelationId"
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/DocumentDetailV2"
+                "304":
+                    description: Not modified since client ETag.
+                "401":
+                    $ref: "../../common.yaml#/components/responses/Unauthorized"
+                "403":
+                    $ref: "../../common.yaml#/components/responses/Forbidden"
+                "404":
+                    $ref: "../../common.yaml#/components/responses/NotFound"
+                "429":
+                    $ref: "../../common.yaml#/components/responses/TooManyRequests"
+                "500":
+                    $ref: "../../common.yaml#/components/responses/InternalServerError"
+
+    /api/v1/documents/{documentId}/provisions:
+        parameters:
+            - $ref: "../../common.yaml#/components/parameters/CorrelationIdHeader"
+            - $ref: "../../common.yaml#/components/parameters/DocumentIdPath"
+            - $ref: "../../common.yaml#/components/parameters/WorkspaceHeader"
+        get:
+            tags:
+                - Provisions
+            x-owner-service: drafting-catalog-service
+            operationId: drafting.listProvisions
+            summary: List provisions of a document
+            description: |
+                Lists provisions ordered by `sort_order`, supporting level/parent filtering, sparse fieldsets, and dual pagination.
+                **Access control**: When `X-Workspace-Id` is omitted, reads the public default reference legal corpus without authentication.
+                When `X-Workspace-Id` is provided, a valid Bearer JWT is required (`401`) and the caller must belong to the workspace (`403`).
+            security:
+                - {}
+                - BearerAuth: []
+            parameters:
+                - name: level
+                  in: query
+                  description: Filter by structural level.
+                  schema:
+                      $ref: "../../common.yaml#/components/schemas/ProvisionLevel"
+                - name: parent_id
+                  in: query
+                  description: Filter by direct parent provision UUID.
+                  schema:
+                      type: string
+                      format: uuid
+                - $ref: "../../common.yaml#/components/parameters/StrategyParam"
+                - $ref: "../../common.yaml#/components/parameters/LimitParam"
+                - $ref: "../../common.yaml#/components/parameters/CursorParam"
+                - $ref: "../../common.yaml#/components/parameters/OffsetParam"
+                - $ref: "../../common.yaml#/components/parameters/SortParam"
+                - $ref: "../../common.yaml#/components/parameters/FieldsParam"
+            responses:
+                "200":
+                    description: Paginated provisions list.
+                    headers:
+                        X-Correlation-Id:
+                            $ref: "../../common.yaml#/components/headers/CorrelationId"
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/ProvisionListResponse"
+                "400":
+                    $ref: "../../common.yaml#/components/responses/BadRequest"
+                "401":
+                    $ref: "../../common.yaml#/components/responses/Unauthorized"
+                "403":
+                    $ref: "../../common.yaml#/components/responses/Forbidden"
+                "404":
+                    $ref: "../../common.yaml#/components/responses/NotFound"
+                "429":
+                    $ref: "../../common.yaml#/components/responses/TooManyRequests"
+                "500":
+                    $ref: "../../common.yaml#/components/responses/InternalServerError"
+        post:
+            tags:
+                - Provisions
+            x-owner-service: drafting-catalog-service
+            operationId: drafting.createProvision
+            summary: Insert a provision into a document
+            description: Inserts a Chapter, Section, Article, Clause, or Point and publishes `provision.mutated` to Cloudflare Queues. Supports `Idempotency-Key`.
+            parameters:
+                - $ref: "../../common.yaml#/components/parameters/IdempotencyKeyHeader"
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema:
+                            $ref: "#/components/schemas/CreateProvisionRequest"
+            responses:
+                "201":
+                    description: Provision created.
+                    headers:
+                        Location:
+                            $ref: "../../common.yaml#/components/headers/Location"
+                        ETag:
+                            $ref: "../../common.yaml#/components/headers/ETag"
+                        X-Correlation-Id:
+                            $ref: "../../common.yaml#/components/headers/CorrelationId"
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/Provision"
+                "400":
+                    $ref: "../../common.yaml#/components/responses/BadRequest"
+                "401":
+                    $ref: "../../common.yaml#/components/responses/Unauthorized"
+                "403":
+                    $ref: "../../common.yaml#/components/responses/Forbidden"
+                "404":
+                    $ref: "../../common.yaml#/components/responses/NotFound"
+                "409":
+                    $ref: "../../common.yaml#/components/responses/Conflict"
+                "429":
+                    $ref: "../../common.yaml#/components/responses/TooManyRequests"
+                "500":
+                    $ref: "../../common.yaml#/components/responses/InternalServerError"
+
+    /api/v1/documents/{documentId}/provisions/{provisionId}:
+        parameters:
+            - $ref: "../../common.yaml#/components/parameters/CorrelationIdHeader"
+            - $ref: "../../common.yaml#/components/parameters/DocumentIdPath"
+            - $ref: "../../common.yaml#/components/parameters/ProvisionIdPath"
+            - $ref: "../../common.yaml#/components/parameters/WorkspaceHeader"
+        get:
+            tags:
+                - Provisions
+            x-owner-service: drafting-catalog-service
+            operationId: drafting.getProvision
+            summary: Get a single provision
+            description: |
+                Returns a provision within the specified document.
+                **Access control**: When `X-Workspace-Id` is omitted, reads the public default reference legal corpus without authentication.
+                When `X-Workspace-Id` is provided, a valid Bearer JWT is required (`401`) and the caller must belong to the workspace (`403`).
+            security:
+                - {}
+                - BearerAuth: []
+            responses:
+                "200":
+                    description: Provision details.
+                    headers:
+                        ETag:
+                            $ref: "../../common.yaml#/components/headers/ETag"
+                        X-Correlation-Id:
+                            $ref: "../../common.yaml#/components/headers/CorrelationId"
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/Provision"
+                "401":
+                    $ref: "../../common.yaml#/components/responses/Unauthorized"
+                "403":
+                    $ref: "../../common.yaml#/components/responses/Forbidden"
+                "404":
+                    $ref: "../../common.yaml#/components/responses/NotFound"
+                "429":
+                    $ref: "../../common.yaml#/components/responses/TooManyRequests"
+                "500":
+                    $ref: "../../common.yaml#/components/responses/InternalServerError"
+        patch:
+            tags:
+                - Provisions
+            x-owner-service: drafting-catalog-service
+            operationId: drafting.updateProvision
+            summary: Update a provision
+            description: Partially updates provision heading, body text, numbering, or ordering with optional `If-Match`.
+            parameters:
+                - $ref: "../../common.yaml#/components/parameters/IfMatchHeader"
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema:
+                            $ref: "#/components/schemas/UpdateProvisionRequest"
+            responses:
+                "200":
+                    description: Provision updated.
+                    headers:
+                        ETag:
+                            $ref: "../../common.yaml#/components/headers/ETag"
+                        X-Correlation-Id:
+                            $ref: "../../common.yaml#/components/headers/CorrelationId"
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/Provision"
+                "400":
+                    $ref: "../../common.yaml#/components/responses/BadRequest"
+                "401":
+                    $ref: "../../common.yaml#/components/responses/Unauthorized"
+                "403":
+                    $ref: "../../common.yaml#/components/responses/Forbidden"
+                "404":
+                    $ref: "../../common.yaml#/components/responses/NotFound"
+                "412":
+                    $ref: "../../common.yaml#/components/responses/PreconditionFailed"
+                "429":
+                    $ref: "../../common.yaml#/components/responses/TooManyRequests"
+                "500":
+                    $ref: "../../common.yaml#/components/responses/InternalServerError"
+        delete:
+            tags:
+                - Provisions
+            x-owner-service: drafting-catalog-service
+            operationId: drafting.deleteProvision
+            summary: Delete a provision and its child subtree
+            description: Removes the provision and publishes `provision.mutated` to Cloudflare Queues.
+            responses:
+                "204":
+                    description: Provision deleted.
+                    headers:
+                        X-Correlation-Id:
+                            $ref: "../../common.yaml#/components/headers/CorrelationId"
+                "401":
+                    $ref: "../../common.yaml#/components/responses/Unauthorized"
+                "403":
+                    $ref: "../../common.yaml#/components/responses/Forbidden"
+                "404":
+                    $ref: "../../common.yaml#/components/responses/NotFound"
+                "429":
+                    $ref: "../../common.yaml#/components/responses/TooManyRequests"
+                "500":
+                    $ref: "../../common.yaml#/components/responses/InternalServerError"
+
+    /api/v1/documents/{documentId}/revisions:
+        parameters:
+            - $ref: "../../common.yaml#/components/parameters/CorrelationIdHeader"
+            - $ref: "../../common.yaml#/components/parameters/DocumentIdPath"
+            - $ref: "../../common.yaml#/components/parameters/WorkspaceHeader"
+        get:
+            tags:
+                - Provisions
+            x-owner-service: drafting-catalog-service
+            operationId: drafting.listDocumentRevisions
+            summary: List immutable draft revisions
+            description: Returns saved immutable snapshots of the document ordered from newest to oldest.
+            responses:
+                "200":
+                    description: Revision list.
+                    headers:
+                        X-Correlation-Id:
+                            $ref: "../../common.yaml#/components/headers/CorrelationId"
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/RevisionListResponse"
+                "401":
+                    $ref: "../../common.yaml#/components/responses/Unauthorized"
+                "403":
+                    $ref: "../../common.yaml#/components/responses/Forbidden"
+                "404":
+                    $ref: "../../common.yaml#/components/responses/NotFound"
+                "429":
+                    $ref: "../../common.yaml#/components/responses/TooManyRequests"
+                "500":
+                    $ref: "../../common.yaml#/components/responses/InternalServerError"
+        post:
+            tags:
+                - Provisions
+            x-owner-service: drafting-catalog-service
+            operationId: drafting.createDocumentRevision
+            summary: Create an immutable snapshot of the current document
+            description: Captures current metadata and provision tree as an append-only revision. Supports `Idempotency-Key`.
+            parameters:
+                - $ref: "../../common.yaml#/components/parameters/IdempotencyKeyHeader"
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema:
+                            $ref: "#/components/schemas/CreateRevisionRequest"
+            responses:
+                "201":
+                    description: Revision snapshot created.
+                    headers:
+                        Location:
+                            $ref: "../../common.yaml#/components/headers/Location"
+                        X-Correlation-Id:
+                            $ref: "../../common.yaml#/components/headers/CorrelationId"
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/DraftRevision"
+                "400":
+                    $ref: "../../common.yaml#/components/responses/BadRequest"
+                "401":
+                    $ref: "../../common.yaml#/components/responses/Unauthorized"
+                "403":
+                    $ref: "../../common.yaml#/components/responses/Forbidden"
+                "404":
+                    $ref: "../../common.yaml#/components/responses/NotFound"
+                "409":
+                    $ref: "../../common.yaml#/components/responses/Conflict"
+                "429":
+                    $ref: "../../common.yaml#/components/responses/TooManyRequests"
+                "500":
+                    $ref: "../../common.yaml#/components/responses/InternalServerError"
+
+    /internal/v1/documents/{documentId}/snapshot:
+        x-internal: true
+        parameters:
+            - $ref: "../../common.yaml#/components/parameters/CorrelationIdHeader"
+            - $ref: "../../common.yaml#/components/parameters/DocumentIdPath"
+            - $ref: "../../common.yaml#/components/parameters/WorkspaceHeaderRequired"
+        get:
+            tags:
+                - Internal
+            x-internal: true
+            x-owner-service: drafting-catalog-service
+            operationId: drafting.internalGetDocumentSnapshot
+            summary: Internal snapshot of document metadata and provision tree for legal-analysis-service
+            description: |
+                Internal service-to-service endpoint NEVER exposed on the public API Gateway.
+                Called over Cloudflare Worker Service Bindings or internal network by `legal-analysis-service`
+                to fetch consistent document metadata plus nested provision tree for deterministic audit/impact execution.
+
+                **Caller Resilience Contract**:
+                - Timeout: `2000 ms` per attempt.
+                - Retry: up to 2 idempotent retries (`100 ms`, `300 ms` + `0-50 ms` jitter) on network error or HTTP `502`/`503`/`504`.
+                - Circuit Breaker: opens after 5 consecutive failures (or >50% error rate across 10 calls), remains `OPEN` for `15 s`, then probes with 2 `HALF-OPEN` requests.
+            responses:
+                "200":
+                    description: Document snapshot containing metadata and nested provision tree.
+                    headers:
+                        ETag:
+                            $ref: "../../common.yaml#/components/headers/ETag"
+                        X-Correlation-Id:
+                            $ref: "../../common.yaml#/components/headers/CorrelationId"
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/DocumentDetailV2"
+                "401":
+                    $ref: "../../common.yaml#/components/responses/Unauthorized"
+                "404":
+                    $ref: "../../common.yaml#/components/responses/NotFound"
+                "429":
+                    $ref: "../../common.yaml#/components/responses/TooManyRequests"
+                "500":
+                    $ref: "../../common.yaml#/components/responses/InternalServerError"
+
+components:
+    securitySchemes:
+        BearerAuth:
+            $ref: "../../common.yaml#/components/securitySchemes/BearerAuth"
+    schemas:
+        DocumentV1:
+            type: object
+            required:
+                - id
+                - workspace_id
+                - document_number
+                - title
+                - document_type
+                - status
+                - etag_version
+            properties:
+                id:
+                    type: string
+                    format: uuid
+                workspace_id:
+                    type: string
+                    format: uuid
+                document_number:
+                    type: string
+                    example: 168/2024/NĐ-CP
+                title:
+                    type: string
+                document_type:
+                    $ref: "../../common.yaml#/components/schemas/DocumentType"
+                agency:
+                    type:
+                        - string
+                        - "null"
+                issued_at:
+                    type:
+                        - string
+                        - "null"
+                    format: date
+                effective_from:
+                    type:
+                        - string
+                        - "null"
+                    format: date
+                effective_to:
+                    type:
+                        - string
+                        - "null"
+                    format: date
+                status:
+                    $ref: "../../common.yaml#/components/schemas/DocumentStatus"
+                etag_version:
+                    type: integer
+                    minimum: 1
+                    description: Monotonically increasing optimistic-locking version counter.
+
+        DocumentV1Sparse:
+            type: object
+            description: Sparse fieldset projection of `DocumentV1` returned when `fields` is specified. `id` is always required.
+            required:
+                - id
+            properties:
+                id:
+                    type: string
+                    format: uuid
+                workspace_id:
+                    type: string
+                    format: uuid
+                document_number:
+                    type: string
+                title:
+                    type: string
+                document_type:
+                    $ref: "../../common.yaml#/components/schemas/DocumentType"
+                agency:
+                    type:
+                        - string
+                        - "null"
+                issued_at:
+                    type:
+                        - string
+                        - "null"
+                    format: date
+                effective_from:
+                    type:
+                        - string
+                        - "null"
+                    format: date
+                effective_to:
+                    type:
+                        - string
+                        - "null"
+                    format: date
+                status:
+                    $ref: "../../common.yaml#/components/schemas/DocumentStatus"
+                etag_version:
+                    type: integer
+                    minimum: 1
+                    description: Monotonically increasing optimistic-locking version counter.
+
+        DocumentDetailV1:
+            type: object
+            required:
+                - id
+                - workspace_id
+                - document_number
+                - title
+                - document_type
+                - status
+                - etag_version
+                - provisions
+            properties:
+                id:
+                    type: string
+                    format: uuid
+                workspace_id:
+                    type: string
+                    format: uuid
+                document_number:
+                    type: string
+                title:
+                    type: string
+                document_type:
+                    $ref: "../../common.yaml#/components/schemas/DocumentType"
+                agency:
+                    type:
+                        - string
+                        - "null"
+                issued_at:
+                    type:
+                        - string
+                        - "null"
+                    format: date
+                effective_from:
+                    type:
+                        - string
+                        - "null"
+                    format: date
+                effective_to:
+                    type:
+                        - string
+                        - "null"
+                    format: date
+                status:
+                    $ref: "../../common.yaml#/components/schemas/DocumentStatus"
+                etag_version:
+                    type: integer
+                    minimum: 1
+                    description: Monotonically increasing optimistic-locking version counter.
+                provisions:
+                    type: array
+                    items:
+                        $ref: "#/components/schemas/Provision"
+
+        DocumentLifecycle:
+            type: object
+            required:
+                - status
+                - is_effective_now
+            properties:
+                issued_at:
+                    type:
+                        - string
+                        - "null"
+                    format: date
+                effective_from:
+                    type:
+                        - string
+                        - "null"
+                    format: date
+                effective_to:
+                    type:
+                        - string
+                        - "null"
+                    format: date
+                status:
+                    $ref: "../../common.yaml#/components/schemas/DocumentStatus"
+                is_effective_now:
+                    type: boolean
+
+        DocumentStats:
+            type: object
+            required:
+                - total_articles
+                - total_clauses
+                - total_points
+            properties:
+                total_articles:
+                    type: integer
+                    minimum: 0
+                    description: Number of ARTICLE-level provisions in the document.
+                total_clauses:
+                    type: integer
+                    minimum: 0
+                    description: Number of CLAUSE-level provisions in the document.
+                total_points:
+                    type: integer
+                    minimum: 0
+                    description: Number of POINT-level provisions in the document.
+
+        ProvisionTreeNode:
+            type: object
+            required:
+                - id
+                - level
+                - code_label
+                - ordinal_index
+                - sort_order
+                - children
+            properties:
+                id:
+                    type: string
+                    format: uuid
+                level:
+                    $ref: "../../common.yaml#/components/schemas/ProvisionLevel"
+                code_label:
+                    type: string
+                ordinal_index:
+                    type: integer
+                    minimum: 1
+                    description: 1-based structural number within its parent scope.
+                heading:
+                    type:
+                        - string
+                        - "null"
+                body_text:
+                    type: string
+                sort_order:
+                    type: integer
+                    minimum: 0
+                    description: Zero-based display order within the document.
+                children:
+                    type: array
+                    items:
+                        $ref: "#/components/schemas/ProvisionTreeNode"
+
+        DocumentDetailV2:
+            type: object
+            required:
+                - id
+                - workspace_id
+                - document_number
+                - title
+                - document_type
+                - lifecycle
+                - stats
+                - provision_tree
+            properties:
+                id:
+                    type: string
+                    format: uuid
+                workspace_id:
+                    type: string
+                    format: uuid
+                document_number:
+                    type: string
+                title:
+                    type: string
+                document_type:
+                    $ref: "../../common.yaml#/components/schemas/DocumentType"
+                agency:
+                    type:
+                        - string
+                        - "null"
+                lifecycle:
+                    $ref: "#/components/schemas/DocumentLifecycle"
+                stats:
+                    $ref: "#/components/schemas/DocumentStats"
+                provision_tree:
+                    type: array
+                    items:
+                        $ref: "#/components/schemas/ProvisionTreeNode"
+
+        CreateDocumentRequest:
+            type: object
+            required:
+                - document_number
+                - title
+                - document_type
+            properties:
+                document_number:
+                    type: string
+                    minLength: 1
+                title:
+                    type: string
+                    minLength: 1
+                document_type:
+                    $ref: "../../common.yaml#/components/schemas/DocumentType"
+                agency:
+                    type:
+                        - string
+                        - "null"
+                issued_at:
+                    type:
+                        - string
+                        - "null"
+                    format: date
+                effective_from:
+                    type:
+                        - string
+                        - "null"
+                    format: date
+                effective_to:
+                    type:
+                        - string
+                        - "null"
+                    format: date
+                status:
+                    $ref: "../../common.yaml#/components/schemas/DocumentStatus"
+
+        UpdateDocumentRequest:
+            type: object
+            properties:
+                document_number:
+                    type: string
+                    minLength: 1
+                title:
+                    type: string
+                    minLength: 1
+                document_type:
+                    $ref: "../../common.yaml#/components/schemas/DocumentType"
+                agency:
+                    type:
+                        - string
+                        - "null"
+                issued_at:
+                    type:
+                        - string
+                        - "null"
+                    format: date
+                effective_from:
+                    type:
+                        - string
+                        - "null"
+                    format: date
+                effective_to:
+                    type:
+                        - string
+                        - "null"
+                    format: date
+                status:
+                    $ref: "../../common.yaml#/components/schemas/DocumentStatus"
+
+        DocumentListResponse:
+            type: object
+            required:
+                - data
+                - pagination
+                - links
+            properties:
+                data:
+                    type: array
+                    items:
+                        anyOf:
+                            - $ref: "#/components/schemas/DocumentV1"
+                            - $ref: "#/components/schemas/DocumentV1Sparse"
+                pagination:
+                    $ref: "../../common.yaml#/components/schemas/PaginationMeta"
+                links:
+                    $ref: "../../common.yaml#/components/schemas/PaginationLinks"
+
+        Provision:
+            type: object
+            required:
+                - id
+                - workspace_id
+                - document_id
+                - level
+                - code_label
+                - ordinal_index
+                - body_text
+                - sort_order
+            properties:
+                id:
+                    type: string
+                    format: uuid
+                workspace_id:
+                    type: string
+                    format: uuid
+                document_id:
+                    type: string
+                    format: uuid
+                parent_id:
+                    type:
+                        - string
+                        - "null"
+                    format: uuid
+                level:
+                    $ref: "../../common.yaml#/components/schemas/ProvisionLevel"
+                code_label:
+                    type: string
+                    example: Khoản 2
+                ordinal_index:
+                    type: integer
+                    minimum: 1
+                    description: 1-based structural number within its sibling group.
+                heading:
+                    type:
+                        - string
+                        - "null"
+                body_text:
+                    type: string
+                sort_order:
+                    type: integer
+                    minimum: 0
+                    description: Zero-based deterministic display position within the document.
+
+        ProvisionSparse:
+            type: object
+            description: Sparse fieldset projection of `Provision` returned when `fields` is specified. `id` is always required.
+            required:
+                - id
+            properties:
+                id:
+                    type: string
+                    format: uuid
+                workspace_id:
+                    type: string
+                    format: uuid
+                document_id:
+                    type: string
+                    format: uuid
+                parent_id:
+                    type:
+                        - string
+                        - "null"
+                    format: uuid
+                level:
+                    $ref: "../../common.yaml#/components/schemas/ProvisionLevel"
+                code_label:
+                    type: string
+                ordinal_index:
+                    type: integer
+                    minimum: 1
+                    description: 1-based structural number within its sibling group.
+                heading:
+                    type:
+                        - string
+                        - "null"
+                body_text:
+                    type: string
+                sort_order:
+                    type: integer
+                    minimum: 0
+                    description: Zero-based deterministic display position within the document.
+
+        CreateProvisionRequest:
+            type: object
+            required:
+                - level
+                - code_label
+                - ordinal_index
+                - body_text
+            properties:
+                parent_id:
+                    type:
+                        - string
+                        - "null"
+                    format: uuid
+                level:
+                    $ref: "../../common.yaml#/components/schemas/ProvisionLevel"
+                code_label:
+                    type: string
+                    minLength: 1
+                ordinal_index:
+                    type: integer
+                    minimum: 1
+                    description: 1-based structural ordinal of the provision.
+                heading:
+                    type:
+                        - string
+                        - "null"
+                body_text:
+                    type: string
+                sort_order:
+                    type: integer
+                    minimum: 0
+                    description: Optional explicit zero-based ordering position.
+
+        UpdateProvisionRequest:
+            type: object
+            properties:
+                parent_id:
+                    type:
+                        - string
+                        - "null"
+                    format: uuid
+                code_label:
+                    type: string
+                    minLength: 1
+                ordinal_index:
+                    type: integer
+                    minimum: 1
+                    description: 1-based structural ordinal of the provision.
+                heading:
+                    type:
+                        - string
+                        - "null"
+                body_text:
+                    type: string
+                sort_order:
+                    type: integer
+                    minimum: 0
+                    description: Zero-based ordering position.
+
+        ProvisionListResponse:
+            type: object
+            required:
+                - data
+                - pagination
+                - links
+            properties:
+                data:
+                    type: array
+                    items:
+                        anyOf:
+                            - $ref: "#/components/schemas/Provision"
+                            - $ref: "#/components/schemas/ProvisionSparse"
+                pagination:
+                    $ref: "../../common.yaml#/components/schemas/PaginationMeta"
+                links:
+                    $ref: "../../common.yaml#/components/schemas/PaginationLinks"
+
+        DraftRevision:
+            type: object
+            required:
+                - id
+                - document_id
+                - revision_number
+                - commit_message
+                - created_by
+                - created_at
+            properties:
+                id:
+                    type: string
+                    format: uuid
+                document_id:
+                    type: string
+                    format: uuid
+                revision_number:
+                    type: integer
+                    minimum: 1
+                    description: Sequential 1-based revision number per document.
+                commit_message:
+                    type: string
+                created_by:
+                    type: string
+                    format: uuid
+                created_at:
+                    type: string
+                    format: date-time
+
+        CreateRevisionRequest:
+            type: object
+            required:
+                - commit_message
+            properties:
+                commit_message:
+                    type: string
+                    minLength: 1
+                    maxLength: 300
+
+        RevisionListResponse:
+            type: object
+            required:
+                - data
+            properties:
+                data:
+                    type: array
+                    items:
+                        $ref: "#/components/schemas/DraftRevision"

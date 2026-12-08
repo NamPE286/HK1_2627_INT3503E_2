@@ -1,0 +1,25 @@
+groups:
+    - name: flask_api_slo
+      rules:
+          - alert: ApiP95High
+            expr: |
+                histogram_quantile(
+                  0.95,
+                  sum by (le) (rate(flask_http_request_duration_seconds_bucket[5m]))
+                ) > 1
+            for: 5m
+            labels:
+                severity: warning
+            annotations:
+                summary: "p95 latency cua flask-api vuot qua 1s trong 5 phut"
+
+          - alert: Api5xxRateHigh
+            expr: |
+                sum(rate(flask_http_request_total{status=~"5.."}[5m]))
+                /
+                sum(rate(flask_http_request_total[5m])) > 0.01
+            for: 5m
+            labels:
+                severity: critical
+            annotations:
+                summary: "Ti le loi 5xx vuot nguong 1%"

@@ -1,0 +1,278 @@
+openapi: 3.0.3
+info:
+    title: Tasks API
+    version: 1.0.0
+    description: API quan ly task noi bo gom 5 endpoints CRUD co ban.
+    license:
+        name: MIT
+        url: https://opensource.org/licenses/MIT
+servers:
+    - url: http://localhost:5000/v1
+      description: Local dev server
+security:
+    - bearerAuth: []
+tags:
+    - name: tasks
+      description: Quan ly danh sach cong viec
+paths:
+    /tasks:
+        get:
+            operationId: listTasks
+            summary: Lay danh sach task
+            tags:
+                - tasks
+            parameters:
+                - $ref: "#/components/parameters/PageLimit"
+                - $ref: "#/components/parameters/StatusFilter"
+            responses:
+                "200":
+                    description: Danh sach task theo bo loc
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/TaskPage"
+                "401":
+                    $ref: "#/components/responses/Unauthorized"
+        post:
+            operationId: createTask
+            summary: Tao task moi
+            tags:
+                - tasks
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema:
+                            $ref: "#/components/schemas/CreateTaskInput"
+            responses:
+                "201":
+                    description: Da tao task moi
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/Task"
+                "401":
+                    $ref: "#/components/responses/Unauthorized"
+                "422":
+                    $ref: "#/components/responses/ValidationError"
+    /tasks/{taskId}:
+        parameters:
+            - name: taskId
+              in: path
+              required: true
+              description: Ma UUID cua task
+              schema:
+                  type: string
+                  format: uuid
+        get:
+            operationId: getTaskById
+            summary: Lay chi tiet 1 task
+            tags:
+                - tasks
+            responses:
+                "200":
+                    description: Chi tiet task
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/Task"
+                "401":
+                    $ref: "#/components/responses/Unauthorized"
+                "404":
+                    $ref: "#/components/responses/NotFound"
+        patch:
+            operationId: patchTask
+            summary: Cap nhat mot phan task
+            tags:
+                - tasks
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema:
+                            $ref: "#/components/schemas/UpdateTaskInput"
+            responses:
+                "200":
+                    description: Task sau khi cap nhat
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/Task"
+                "401":
+                    $ref: "#/components/responses/Unauthorized"
+                "404":
+                    $ref: "#/components/responses/NotFound"
+                "422":
+                    $ref: "#/components/responses/ValidationError"
+        delete:
+            operationId: deleteTask
+            summary: Xoa task
+            tags:
+                - tasks
+            responses:
+                "204":
+                    description: Da xoa thanh cong
+                "401":
+                    $ref: "#/components/responses/Unauthorized"
+                "404":
+                    $ref: "#/components/responses/NotFound"
+components:
+    securitySchemes:
+        bearerAuth:
+            type: http
+            scheme: bearer
+            bearerFormat: JWT
+    parameters:
+        PageLimit:
+            name: limit
+            in: query
+            required: false
+            description: So task toi da tra ve
+            schema:
+                type: integer
+                minimum: 1
+                maximum: 100
+                default: 20
+        StatusFilter:
+            name: status
+            in: query
+            required: false
+            description: Loc theo trang thai task
+            schema:
+                type: string
+                enum:
+                    - todo
+                    - in_progress
+                    - done
+    responses:
+        Unauthorized:
+            description: Thieu hoac sai Bearer token
+            content:
+                application/json:
+                    schema:
+                        $ref: "#/components/schemas/Error"
+        NotFound:
+            description: Khong tim thay task
+            content:
+                application/json:
+                    schema:
+                        $ref: "#/components/schemas/Error"
+        ValidationError:
+            description: Du lieu dau vao khong hop le
+            content:
+                application/json:
+                    schema:
+                        $ref: "#/components/schemas/Error"
+    schemas:
+        Task:
+            type: object
+            required:
+                - id
+                - title
+                - status
+                - priority
+            properties:
+                id:
+                    type: string
+                    format: uuid
+                title:
+                    type: string
+                    minLength: 1
+                    maxLength: 200
+                status:
+                    type: string
+                    enum:
+                        - todo
+                        - in_progress
+                        - done
+                priority:
+                    type: string
+                    enum:
+                        - low
+                        - medium
+                        - high
+                dueDate:
+                    type: string
+                    format: date
+                    nullable: true
+                assigneeId:
+                    type: string
+                    nullable: true
+        TaskPage:
+            type: object
+            required:
+                - items
+                - total
+            properties:
+                items:
+                    type: array
+                    items:
+                        $ref: "#/components/schemas/Task"
+                total:
+                    type: integer
+        CreateTaskInput:
+            type: object
+            required:
+                - title
+            properties:
+                title:
+                    type: string
+                    minLength: 1
+                    maxLength: 200
+                status:
+                    type: string
+                    enum:
+                        - todo
+                        - in_progress
+                        - done
+                    default: todo
+                priority:
+                    type: string
+                    enum:
+                        - low
+                        - medium
+                        - high
+                    default: medium
+                dueDate:
+                    type: string
+                    format: date
+                    nullable: true
+                assigneeId:
+                    type: string
+                    nullable: true
+        UpdateTaskInput:
+            type: object
+            properties:
+                title:
+                    type: string
+                    minLength: 1
+                    maxLength: 200
+                status:
+                    type: string
+                    enum:
+                        - todo
+                        - in_progress
+                        - done
+                priority:
+                    type: string
+                    enum:
+                        - low
+                        - medium
+                        - high
+                dueDate:
+                    type: string
+                    format: date
+                    nullable: true
+                assigneeId:
+                    type: string
+                    nullable: true
+        Error:
+            type: object
+            required:
+                - error
+                - message
+            properties:
+                error:
+                    type: string
+                message:
+                    type: string

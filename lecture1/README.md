@@ -16,3 +16,7 @@ test_update_title_preserves_other_fields (test_app.BooksAPITestCase.test_update_
 Ran 12 tests in 0.008s
 
 OK
+
+## Minh chứng Terminal
+
+![Kết quả unittest và curl lecture1](images/terminal-evidence.png)

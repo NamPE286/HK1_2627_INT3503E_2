@@ -20,3 +20,7 @@ test_search_title_is_case_insensitive_and_combines_with_author (test_app.BooksAP
 Ran 16 tests in 0.021s
 
 OK
+
+## Minh chứng Terminal
+
+![Kết quả unittest và curl lecture2](images/terminal-evidence.png)

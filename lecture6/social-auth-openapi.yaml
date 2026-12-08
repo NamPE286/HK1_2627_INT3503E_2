@@ -1,0 +1,208 @@
+openapi: 3.0.3
+info:
+    title: Social Network Auth & Posts API
+    version: 1.0.0
+    description: Dac ta OpenAPI cho 3 endpoint POST /auth/login, POST /auth/refresh va GET /posts/{id}.
+    license:
+        name: MIT
+        url: https://opensource.org/licenses/MIT
+servers:
+    - url: https://api.social-demo.edu.vn/v1
+      description: Production API
+tags:
+    - name: auth
+      description: Dang nhap va lam moi token
+    - name: posts
+      description: Xem bai viet
+paths:
+    /auth/login:
+        post:
+            operationId: loginUser
+            summary: Dang nhap bang email va mat khau
+            description: Khong yeu cau scope truoc khi dang nhap. Tra ve access_token (15 phut) va refresh_token (7 ngay).
+            tags:
+                - auth
+            security: []
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema:
+                            $ref: "#/components/schemas/LoginRequest"
+            responses:
+                "200":
+                    description: Dang nhap thanh cong
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/TokenPair"
+                "400":
+                    $ref: "#/components/responses/BadRequest"
+                "401":
+                    $ref: "#/components/responses/Unauthorized"
+                "429":
+                    $ref: "#/components/responses/TooManyRequests"
+    /auth/refresh:
+        post:
+            operationId: refreshAccessToken
+            summary: Doi refresh token lay access token moi (co rotate)
+            description: Can refresh token hop le (scope auth:refresh). Refresh token cu bi thu hoi ngay sau khi doi.
+            tags:
+                - auth
+            security:
+                - bearerAuth: []
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema:
+                            $ref: "#/components/schemas/RefreshRequest"
+            responses:
+                "200":
+                    description: Cap moi access_token va refresh_token thanh cong
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/TokenPair"
+                "400":
+                    $ref: "#/components/responses/BadRequest"
+                "401":
+                    $ref: "#/components/responses/Unauthorized"
+    /posts/{id}:
+        get:
+            operationId: getPostById
+            summary: Lay chi tiet mot bai viet
+            description: Yeu cau scope posts:read. Neu bai viet o che do private, chi tac gia (owner) hoac admin moi duoc xem (chong BOLA).
+            tags:
+                - posts
+            security:
+                - bearerAuth: []
+            parameters:
+                - name: id
+                  in: path
+                  required: true
+                  description: Ma bai viet
+                  schema:
+                      type: string
+            responses:
+                "200":
+                    description: Chi tiet bai viet
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/Post"
+                "401":
+                    $ref: "#/components/responses/Unauthorized"
+                "403":
+                    $ref: "#/components/responses/Forbidden"
+                "404":
+                    $ref: "#/components/responses/NotFound"
+components:
+    securitySchemes:
+        bearerAuth:
+            type: http
+            scheme: bearer
+            bearerFormat: JWT
+            description: JWT access token (can scope posts:read cho GET /posts/{id}) hoac refresh token (scope auth:refresh cho POST /auth/refresh).
+    responses:
+        BadRequest:
+            description: Thieu truong bat buoc hoac JSON sai dinh dang
+            content:
+                application/json:
+                    schema:
+                        $ref: "#/components/schemas/Error"
+        Unauthorized:
+            description: Sai thong tin dang nhap, thieu token, token het han hoac bi thu hoi
+            content:
+                application/json:
+                    schema:
+                        $ref: "#/components/schemas/Error"
+        Forbidden:
+            description: Da dang nhap nhung thieu scope posts:read hoac khong phai chu bai viet private
+            content:
+                application/json:
+                    schema:
+                        $ref: "#/components/schemas/Error"
+        NotFound:
+            description: Khong tim thay bai viet
+            content:
+                application/json:
+                    schema:
+                        $ref: "#/components/schemas/Error"
+        TooManyRequests:
+            description: Vuot qua gioi han so lan thu dang nhap
+            content:
+                application/json:
+                    schema:
+                        $ref: "#/components/schemas/Error"
+    schemas:
+        LoginRequest:
+            type: object
+            required:
+                - email
+                - password
+            properties:
+                email:
+                    type: string
+                    format: email
+                password:
+                    type: string
+                    minLength: 8
+        RefreshRequest:
+            type: object
+            required:
+                - refresh_token
+            properties:
+                refresh_token:
+                    type: string
+        TokenPair:
+            type: object
+            required:
+                - access_token
+                - refresh_token
+                - token_type
+                - expires_in
+            properties:
+                access_token:
+                    type: string
+                refresh_token:
+                    type: string
+                token_type:
+                    type: string
+                    example: Bearer
+                expires_in:
+                    type: integer
+                    example: 900
+        Post:
+            type: object
+            required:
+                - id
+                - author_id
+                - content
+                - visibility
+                - created_at
+            properties:
+                id:
+                    type: string
+                author_id:
+                    type: string
+                content:
+                    type: string
+                visibility:
+                    type: string
+                    enum:
+                        - public
+                        - private
+                created_at:
+                    type: string
+                    format: date-time
+        Error:
+            type: object
+            required:
+                - error
+                - message
+            properties:
+                error:
+                    type: string
+                message:
+                    type: string

@@ -71,3 +71,11 @@ Phan quyen role: user goi admin stats 403, admin 200
 Refresh: dung access token 422, dung refresh token cap access moi
 
 ![jwt refresh](evidence/jwt-refresh.png)
+
+## Bai tap ve nha — OpenAPI & Security Audit
+
+- Spec OpenAPI cho 3 endpoint (`POST /auth/login`, `POST /auth/refresh`, `GET /posts/{id}`): [social-auth-openapi.yaml](social-auth-openapi.yaml)
+- Danh sach 6 diem rui ro bao mat: [SecurityAudit.md](SecurityAudit.md)
+
+![lint social auth openapi](evidence/openapi-lint-terminal.png)
+
